@@ -134,7 +134,11 @@ sign ছাড়াই স্থায়ী install করা যায়। 
 - Settings আর download list সেভ হয় `%APPDATA%\SwiftGet`-এ।
 - ফাইল ডাউনলোড হওয়ার সময় `.swg` নামে থাকে, শেষ হলে আসল নামে বদলে যায়।
 
-## IPLens — IP address lookup tool
+## IPLens — all-in-one network toolkit
+
+একই app-এ কয়েকটা tool, প্রতিটা আলাদা tab-এ: **IP Lookup** আর **MAC Analyzer** (আরো আসছে)।
+
+### IP Lookup
 
 যেকোনো IP address (বা domain) দিলে সেটার সব details দেখায়। শুধু Python standard library দিয়ে লেখা, কোনো API key লাগে না।
 Window (GUI) আর command line — দুইভাবেই চলে।
@@ -167,6 +171,39 @@ python ip_tool.py -i                  # বারবার IP জিজ্ঞে
 Window-এ: **My IP** বাটন, **Open map**, **Copy all / Copy JSON**, **Save…** (.txt বা .json); কোনো লাইনে double-click করলে
 value copy হয় (link হলে browser-এ খোলে)।
 
+### MAC Address Analyzer (IPLens-এর দ্বিতীয় tab)
+
+যেকোনো format-এর MAC address দিলে সব details দেখায় — `3C:22:FB:12:34:56`, `3c-22-fb-12-34-56` (Windows),
+`3c22.fb12.3456` (Cisco), `3C22FB123456`, শুধু prefix `3C:22:FB`, বা 8-byte EUI-64।
+
+| অংশ | কী কী দেখায় |
+|---|---|
+| **Overview** | কোম্পানি (vendor), দেশ, ধরন, আর ডিভাইসটা সম্ভবত কী (iPhone/Mac, router, IoT, CCTV, virtual machine …) |
+| **Formats** | সব রকম লেখার ধরন, integer, binary |
+| **Address bits** | Unicast/Multicast/Broadcast, factory-র (UAA) নাকি software-এ বসানো (LAA) — LAA মানে সাধারণত ফোন/PC-র **random (private) MAC** |
+| **Vendor (IEEE registry)** | কোম্পানির নাম, ঠিকানা, দেশ, block type (MA-L/MA-M/MA-S), পুরো address range |
+| **Special address** | Broadcast, IPv4/IPv6 multicast (কোন group), STP, LLDP, CDP, VRRP/HSRP (group নম্বরসহ), VMware/VirtualBox/Hyper-V/QEMU/Docker |
+| **IPv6 (EUI-64)** | এই MAC থেকে তৈরি IPv6 link-local address |
+
+আরো যা আছে:
+- **Offline vendor database:** IEEE-র অফিসিয়াল তালিকা (৩৯,৬৫৯টা কোম্পানি) app-এর ভেতরেই আছে, তাই ইন্টারনেট ছাড়াই কাজ করে।
+  **Update vendor database** বাটন IEEE থেকে নতুন তালিকা নামিয়ে `%APPDATA%\IPLens`-এ রাখে। তালিকায় না থাকা একদম নতুন
+  prefix হলে online API (maclookup.app) থেকে খোঁজে।
+- **My network (ARP):** আপনার Wi-Fi/LAN-এ এই কম্পিউটার যেসব ডিভাইস দেখেছে সেগুলোর IP, MAC আর কোম্পানি। কোনো লাইনে
+  right-click করে **Analyze this IP / MAC** দিলে সেটার পুরো details দেখায়।
+- **কোম্পানির নাম দিয়ে খোঁজা:** MAC-এর ঘরে `Raspberry Pi` বা `Apple` লিখলে ওই কোম্পানির সব MAC prefix দেখায়।
+- **Random MAC:** নতুন একটা random (locally administered) MAC বানিয়ে copy করে দেয়।
+- IP Lookup tab-এ MAC লিখলে নিজে থেকেই MAC Analyzer-এ চলে যায়।
+
+```
+python ip_tool.py 3C:22:FB:12:34:56          # MAC হলে নিজে থেকেই বুঝে নেয়
+python ip_tool.py mac 3c22.fb12.3456 --json
+python ip_tool.py mac "raspberry pi"          # কোম্পানির সব prefix
+python ip_tool.py mac --arp                   # নিজের network-এর ডিভাইস
+python ip_tool.py mac --random 5 [--prefix 00:1A:2B]
+python ip_tool.py mac --update-db
+```
+
 **Windows .exe:** GitHub Actions-এর **Build SwiftGet for Windows** run-এর Artifacts থেকে **IPLens** ডাউনলোড করুন —
 ভেতরে একটাই `IPLens.exe`, install লাগে না।
 
@@ -185,11 +222,13 @@ SwiftGet/
 │   ├── autostart.py       # start with Windows
 │   ├── config.py          # settings
 │   └── utils.py
-├── ip_tool.py             # IPLens entry point (IP lookup tool)
+├── ip_tool.py             # IPLens entry point (network toolkit)
 ├── iptool/
-│   ├── core.py            # address analysis + lookups (geo, RDAP, Shodan, DNSBL)
+│   ├── core.py            # IP: address analysis + lookups (geo, RDAP, Shodan, DNSBL)
+│   ├── mac.py             # MAC analyzer, vendor database, ARP table
+│   ├── data/oui.tsv.gz    # offline IEEE MAC vendor list (tools/build_oui_db.py)
 │   ├── cli.py             # command line
-│   └── gui.py             # window
+│   └── gui.py             # window (one tab per tool)
 ├── browser-extension/     # Chrome/Edge Manifest V3 extension
 ├── tests/                 # python -m unittest discover -s tests
 ├── tools/make_icons.py    # regenerates the icons

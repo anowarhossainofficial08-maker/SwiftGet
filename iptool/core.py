@@ -607,6 +607,7 @@ class Report:
     def __init__(self, target):
         self.target = target
         self.ip = target.ip
+        self.label = str(target.ip)
         self.sections = {}          # section title -> {label: value}
         self.sources = {}           # service -> "ok" / error text
         self.map_url = None
