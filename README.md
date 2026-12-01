@@ -134,6 +134,42 @@ sign ছাড়াই স্থায়ী install করা যায়। 
 - Settings আর download list সেভ হয় `%APPDATA%\SwiftGet`-এ।
 - ফাইল ডাউনলোড হওয়ার সময় `.swg` নামে থাকে, শেষ হলে আসল নামে বদলে যায়।
 
+## IPLens — IP address lookup tool
+
+যেকোনো IP address (বা domain) দিলে সেটার সব details দেখায়। শুধু Python standard library দিয়ে লেখা, কোনো API key লাগে না।
+Window (GUI) আর command line — দুইভাবেই চলে।
+
+| অংশ | কী কী দেখায় |
+|---|---|
+| **Overview** | hostname, দেশ/শহর (পতাকাসহ), ISP, ASN, whois owner, risk signal এক নজরে |
+| **Address** (offline) | IPv4/IPv6, ধরন (Public / Private / CGNAT / Loopback / Documentation / Multicast …), class, binary, hex, integer, reverse-DNS নাম; IPv6-এ exploded রূপ, Teredo/6to4-এর ভেতরের আসল IPv4, EUI-64 থেকে MAC |
+| **Network range** | `192.168.1.0/24` এর মত দিলে netmask, wildcard, broadcast, প্রথম/শেষ host, মোট host |
+| **DNS / Hostname** | PTR (reverse DNS), forward-confirmed কিনা, domain দিলে তার সব IP |
+| **Location** | মহাদেশ, দেশ, রাজ্য, শহর, ZIP, latitude/longitude, Google Maps link, time zone, সেখানকার এখনকার সময়, currency, calling code |
+| **ISP / ASN** | ISP, organization, ASN, AS name, ISP-র domain |
+| **Security** | Proxy/VPN/Tor, hosting/data center, mobile network, anycast, Shodan-এ দেখা open port, known CVE, ৮টা DNS blacklist |
+| **Whois (RDAP)** | network name, IP range, CIDR, registry (ARIN/RIPE/APNIC…), owner ও ঠিকানা, abuse email/phone, registration তারিখ |
+
+Data আসে ipwho.is, ipinfo.io, ip-api.com, rdap.org আর Shodan InternetDB থেকে — একসাথে (parallel), আর একটা service বন্ধ থাকলে
+বাকিগুলো থেকে দেখায়। Private IP (যেমন `192.168.x.x`) হলে বাইরের service-এ পাঠানো হয় না। মনে রাখবেন: IP দিয়ে location
+শুধু আনুমানিক (শহর পর্যায়ে), কারো বাড়ির ঠিকানা পাওয়া যায় না।
+
+**চালানো:**
+```
+python ip_tool.py                     # window খুলবে
+python ip_tool.py 8.8.8.8             # terminal-এ সব details
+python ip_tool.py google.com 1.1.1.1  # একসাথে কয়েকটা
+python ip_tool.py --me                # নিজের public IP
+python ip_tool.py 10.0.0.0/8 --offline
+python ip_tool.py 8.8.8.8 --json > result.json
+python ip_tool.py -i                  # বারবার IP জিজ্ঞেস করবে
+```
+Window-এ: **My IP** বাটন, **Open map**, **Copy all / Copy JSON**, **Save…** (.txt বা .json); কোনো লাইনে double-click করলে
+value copy হয় (link হলে browser-এ খোলে)।
+
+**Windows .exe:** GitHub Actions-এর **Build SwiftGet for Windows** run-এর Artifacts থেকে **IPLens** ডাউনলোড করুন —
+ভেতরে একটাই `IPLens.exe`, install লাগে না।
+
 ## Project structure
 ```
 SwiftGet/
@@ -149,8 +185,13 @@ SwiftGet/
 │   ├── autostart.py       # start with Windows
 │   ├── config.py          # settings
 │   └── utils.py
+├── ip_tool.py             # IPLens entry point (IP lookup tool)
+├── iptool/
+│   ├── core.py            # address analysis + lookups (geo, RDAP, Shodan, DNSBL)
+│   ├── cli.py             # command line
+│   └── gui.py             # window
 ├── browser-extension/     # Chrome/Edge Manifest V3 extension
-├── tests/test_engine.py   # python -m unittest discover -s tests
+├── tests/                 # python -m unittest discover -s tests
 ├── tools/make_icons.py    # regenerates the icons
 ├── tools/build_firefox.py # packages SwiftGet-firefox.xpi
 ├── installer/swiftget.iss # Inno Setup script -> SwiftGet-Setup.exe

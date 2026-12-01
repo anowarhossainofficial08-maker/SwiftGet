@@ -164,3 +164,31 @@ jobs:
             gh release create $tag @files --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA `
               --title "SwiftGet $version" --notes $notes --latest
           }
+
+  # IPLens: the IP address lookup tool (iptool/). Built in its own job so it can never
+  # break the SwiftGet build. Result: IPLens.exe in the "IPLens" artifact.
+  ip-tool:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run IP tool tests
+        run: python -m unittest tests.test_iptool -v
+
+      - name: Build IPLens.exe (one file)
+        run: |
+          python -m pip install pyinstaller sv-ttk
+          pyinstaller --noconfirm --onefile --windowed --name IPLens --collect-data sv_ttk ip_tool.py
+
+      - name: Upload IPLens.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: IPLens
+          path: dist/IPLens.exe
