@@ -33,12 +33,12 @@ def run(exe, *args):
     return res.stdout.decode(errors="replace")
 
 
-def talk(program, manifest_path, *messages):
+def talk(program, manifest_path, *messages, env=None):
     data = b""
     for m in messages:
         body = json.dumps(m).encode()
         data += struct.pack("=I", len(body)) + body
-    res = subprocess.run([program, manifest_path, EXT_ID], input=data, capture_output=True, timeout=600)
+    res = subprocess.run([program, manifest_path, EXT_ID], input=data, capture_output=True, timeout=600, env=env)
     out, replies = res.stdout, []
     while len(out) >= 4:
         (n,) = struct.unpack("=I", out[:4])
@@ -97,7 +97,7 @@ def main(exe):
     with open(playlist, encoding="utf-8", newline="") as f:
         assert f.read() == m3u
 
-    check_sites(program, manifest_path, folder, played, need_deno=not ping["tools"]["js"])
+    check_sites(program, manifest_path, folder, played)
 
     run(exe, "--uninstall", "--quiet")
     try:
@@ -108,7 +108,7 @@ def main(exe):
     print("PlayInVLC-Helper.exe: all checks passed")
 
 
-def check_sites(program, manifest_path, folder, played, need_deno):
+def check_sites(program, manifest_path, folder, played):
     # A small web page with a video on it, served from this computer.
     web = os.path.join(folder, "web")
     os.makedirs(web, exist_ok=True)
@@ -143,20 +143,23 @@ def check_sites(program, manifest_path, folder, played, need_deno):
     assert not bad["ok"], bad
     server.shutdown()
 
-    # YouTube: Deno must arrive (unless Node.js 22+ is already there); the video itself may
-    # be refused to GitHub's computers.
+    # YouTube: Deno must arrive (Node.js is hidden, as on most home computers); the video
+    # itself may be refused to GitHub's computers.
+    path = os.pathsep.join(p for p in os.environ.get("PATH", "").split(os.pathsep)
+                           if p and not os.path.isfile(os.path.join(p, "node.exe")))
+    no_node = dict(os.environ, PATH=path)
     started = time.time()
-    (yt,) = talk(program, manifest_path, {"action": "site", "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw"})
+    (yt,) = talk(program, manifest_path, {"action": "site", "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw"},
+                 env=no_node)
     print(f"YouTube: {time.time() - started:.0f} s")
-    if need_deno:
-        assert os.path.isfile(os.path.join(tools, "deno.exe")), (yt, os.listdir(tools))
+    assert os.path.isfile(os.path.join(tools, "deno.exe")), (yt, os.listdir(tools))
     if yt["ok"]:
         args = played()
         assert args[0].startswith("https://") and "googlevideo.com" in args[0], args
         print("YouTube played: video", "+ separate audio" if any(a.startswith(":input-slave=") for a in args) else "")
     else:
         print("::warning::YouTube was not readable from this GitHub computer: " + yt.get("error", ""))
-    (ping,) = talk(program, manifest_path, {"action": "ping"})
+    (ping,) = talk(program, manifest_path, {"action": "ping"}, env=no_node)
     assert ping["tools"] == {"ytdlp": True, "js": True}, ping
 
 
