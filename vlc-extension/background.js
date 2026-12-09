@@ -91,15 +91,43 @@ function remember(tabId, entry) {
   if (i >= 0) {
     const old = list.splice(i, 1)[0];
     entry = { ...old, ...entry, master: old.master || entry.master,
-              size: entry.size > 0 ? entry.size : old.size, referrer: entry.referrer || old.referrer };
+              size: entry.size > 0 ? entry.size : old.size,
+              referrer: entry.referrer !== undefined ? entry.referrer : old.referrer };
   }
   list.push(entry);
   if (list.length > MAX_PER_TAB) list.splice(0, list.length - MAX_PER_TAB);
   updateBadge(tabId);
 }
 
+// The Referer the browser really sent ("" = none, e.g. pages with referrerpolicy="no-referrer").
+// VLC gets exactly that: some servers refuse requests whose Referer does not match.
+const sentReferrer = new Map(); // requestId -> header value
+const WATCH = { urls: ["http://*/*", "https://*/*"], types: ["media", "xmlhttprequest", "object", "other"] };
+browser.webRequest.onSendHeaders.addListener((d) => {
+  sentReferrer.set(d.requestId, header(d.requestHeaders, "referer"));
+}, WATCH, ["requestHeaders"]);
+const forgetRequest = (d) => { setTimeout(() => sentReferrer.delete(d.requestId), 2000); };
+browser.webRequest.onCompleted.addListener(forgetRequest, WATCH);
+browser.webRequest.onErrorOccurred.addListener(forgetRequest, WATCH);
+
+function referrerOf(d) {
+  // undefined = not known: the page address is used then.
+  return sentReferrer.has(d.requestId) ? sentReferrer.get(d.requestId) : (d.documentUrl || d.originUrl || undefined);
+}
+
+// Requests made by a page's service worker have no tab; give them to the tabs of that site.
+function rememberFor(d, entry) {
+  if (d.tabId >= 0) { remember(d.tabId, entry); return; }
+  let origin;
+  try { origin = new URL(d.originUrl || d.documentUrl || "").origin; } catch (e) { return; }
+  if (!/^https?:/.test(origin)) return; // the browser itself or another add-on
+  browser.tabs.query({ url: origin + "/*" })
+    .then((tabs) => tabs.forEach((t) => remember(t.id, { ...entry })))
+    .catch(() => {});
+}
+
 browser.webRequest.onHeadersReceived.addListener((d) => {
-  if (d.tabId < 0 || d.statusCode >= 400) return;
+  if (d.statusCode >= 400) return;
   const type = header(d.responseHeaders, "content-type");
   const kind = classify(d.url, type, d.type === "media",
     dispositionName(header(d.responseHeaders, "content-disposition")));
@@ -107,13 +135,12 @@ browser.webRequest.onHeadersReceived.addListener((d) => {
   const size = parseInt(header(d.responseHeaders, "content-length"), 10);
   // Content-Range "bytes 0-1/12345" gives the full size of ranged requests.
   const total = /\/(\d+)\s*$/.exec(header(d.responseHeaders, "content-range"));
-  remember(d.tabId, {
+  rememberFor(d, {
     url: d.url,
     kind,
     type: type.split(";")[0],
     size: total ? parseInt(total[1], 10) : (size > 0 ? size : -1),
-    // The page (or embedded player frame) that loaded it: servers often check this.
-    referrer: d.documentUrl || d.originUrl || "",
+    referrer: referrerOf(d),
     time: Date.now(),
   });
 }, {
@@ -138,7 +165,8 @@ function sniff(buffer) {
 }
 
 function watchResponse(d) {
-  if (d.tabId < 0 || typeof browser.webRequest.filterResponseData !== "function") return;
+  if (typeof browser.webRequest.filterResponseData !== "function") return;
+  if (d.tabId < 0 && !/^https?:/.test(d.originUrl || "")) return;
   let path;
   try { path = new URL(d.url).pathname; } catch (e) { return; }
   if (SNIFF_SKIP.test(path)) return;
@@ -149,8 +177,8 @@ function watchResponse(d) {
     try {
       const hit = sniff(event.data);
       if (hit) {
-        remember(d.tabId, { url: d.url, kind: hit.kind, master: hit.master, type: "", size: -1,
-                            referrer: d.documentUrl || d.originUrl || "", time: Date.now() });
+        rememberFor(d, { url: d.url, kind: hit.kind, master: hit.master, type: "", size: -1,
+                         referrer: referrerOf(d), time: Date.now() });
       }
     } catch (e) { /* ignore */ }
     filter.disconnect();
@@ -172,6 +200,33 @@ browser.webRequest.onBeforeRequest.addListener((d) => {
 browser.tabs.onRemoved.addListener((tabId) => {
   found.delete(tabId);
 });
+
+// Playlists that a player builds inside the page and hands over as a blob: address
+// (reported by hook.js). They never travel over the network, so they are saved as a file.
+function textId(text) {
+  let h = 5381;
+  for (let i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
+  return h.toString(36) + text.length.toString(36);
+}
+
+function rememberPagePlaylist(tabId, msg) {
+  const text = String(msg.text || "");
+  if (tabId < 0 || !text.trimStart().startsWith("#EXTM3U") || text.length > 5e6) return;
+  // Without absolute addresses VLC could not find the video pieces.
+  const uris = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("#"));
+  if (!uris.length || !uris.every((u) => /^https?:\/\//i.test(u))) return;
+  remember(tabId, {
+    url: "inline:" + textId(text),
+    label: "Playlist made by the video player",
+    kind: "HLS",
+    master: text.includes("#EXT-X-STREAM-INF"),
+    text,
+    type: "",
+    size: -1,
+    referrer: msg.noReferrer ? "" : String(msg.page || ""),
+    time: Date.now(),
+  });
+}
 
 // Look at the <video>/<audio> elements of every frame (embedded players live in iframes).
 // This also finds videos that were already loaded before the add-on was installed.
@@ -243,7 +298,7 @@ function pickForTab(tabId, pageUrl) {
   const site = vlcSiteUrl(pageUrl);
   if (site) return { url: site, referrer: "" };
   const best = rankedStreams(tabId)[0];
-  if (best) return { url: best.url, referrer: best.referrer || pageUrl };
+  if (best) return { url: best.url, text: best.text, referrer: best.referrer !== undefined ? best.referrer : pageUrl };
   return null;
 }
 
@@ -296,13 +351,12 @@ async function cleanup() {
   return keep;
 }
 
-async function savePlaylist(item) {
-  const blob = new Blob([playlistText(item)], { type: "audio/x-mpegurl" });
-  const href = URL.createObjectURL(blob);
+async function saveFile(text, name, type) {
+  const href = URL.createObjectURL(new Blob([text], { type }));
   try {
     const id = await browser.downloads.download({
       url: href,
-      filename: `${FOLDER}/${safeName(item.title)}.m3u`,
+      filename: `${FOLDER}/${name}`,
       saveAs: false,
       conflictAction: "uniquify",
     });
@@ -315,9 +369,30 @@ async function savePlaylist(item) {
   }
 }
 
+async function finished(id) {
+  for (let i = 0; i < 100; i++) {
+    const [item] = await browser.downloads.search({ id });
+    if (!item || item.state === "interrupted") throw new Error("Firefox could not save the playlist.");
+    if (item.state === "complete") return item;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error("Saving the playlist took too long.");
+}
+
+async function savePlaylist(item) {
+  let target = item.url;
+  if (item.text) {
+    // Save the player's playlist next to ours and point to it by file name.
+    const base = safeName(item.title).replace(/[#%;]+/g, " ").replace(/\s+/g, " ").trim() || "video";
+    const inner = await finished(await saveFile(item.text, `${base} - stream.m3u8`, "application/vnd.apple.mpegurl"));
+    target = inner.filename.split(/[\\/]/).pop();
+  }
+  return saveFile(playlistText({ ...item, url: target }), `${safeName(item.title)}.m3u`, "audio/x-mpegurl");
+}
+
 /** req: { url, referrer?, title?, tabId? } -> { ok, id?, error? } */
 async function play(req) {
-  if (!req.url || !/^(https?|rtmps?|rtsp|mms):\/\//i.test(req.url)) {
+  if (!req.text && (!req.url || !/^(https?|rtmps?|rtsp|mms):\/\//i.test(req.url))) {
     flashBadge(req.tabId, "!", "#c62828");
     return { ok: false, error: "This address cannot be played in VLC." };
   }
@@ -413,8 +488,14 @@ browser.runtime.onMessage.addListener((msg, sender) => {
       return playElement(senderTab, msg.src, msg.pageUrl, msg.title);
     case "playTab": // popup
       return playTab(msg.tabId, null, null);
-    case "playUrl": // a detected stream, from the popup
-      return play({ url: msg.url, referrer: msg.referrer, title: msg.title, tabId: msg.tabId });
+    case "playUrl": { // a detected stream, from the popup
+      const entry = (found.get(msg.tabId) || []).find((x) => x.url === msg.url);
+      return play({ url: msg.url, text: entry && entry.text, title: msg.title, tabId: msg.tabId,
+                    referrer: entry && entry.referrer !== undefined ? entry.referrer : msg.referrer });
+    }
+    case "pagePlaylist": // hook.js
+      rememberPagePlaylist(senderTab, msg);
+      return undefined;
     default:
       return undefined;
   }

@@ -141,7 +141,10 @@ sign ছাড়াই স্থায়ী install করা যায়। 
 - Toolbar-এর কমলা ▶ বাটন পেজে পাওয়া ভিডিও/stream-এর (HLS `.m3u8`, DASH `.mpd`, MP4, WebM, MP3 …) তালিকা দেখায়।
   বাটনের উপরের সংখ্যাটা বলে কয়টা পাওয়া গেছে।
 - YouTube (Shorts সহ), Vimeo, Dailymotion, SoundCloud-এর পেজ VLC নিজেই খোলে।
-- সাইট যে Referrer আর User-Agent চায় সেগুলোও ফাইলে লেখা থাকে, VLC সেগুলো পাঠায়।
+- Browser যে Referrer আসলে পাঠিয়েছে (বা পাঠায়নি) ঠিক সেটাই, আর User-Agent ফাইলে লেখা থাকে, VLC সেগুলো পাঠায়।
+- অনেক movie সাইটের player ভিডিওর playlist লুকিয়ে রাখে (`.m3u8` ছাড়া link, `text/plain` type, বা browser-এর ভেতরেই
+  বানানো `blob:` playlist)। Add-on এগুলোও চিনে নেয়। শেষেরটার জন্য পাশে `… - stream.m3u8` নামে আরেকটা ফাইল সেভ হয়,
+  `.m3u` ফাইলটা সেটাকেই খোলে।
 - `Downloads/Play in VLC/` folder-এর পুরোনো ফাইল ৩০ মিনিট পর নিজে থেকে মুছে যায়।
 
 **কেন একটা ফাইল নামে:** Firefox-এর নিয়মে কোনো add-on নিজে থেকে কম্পিউটারের program চালাতে পারে না। তাই add-on

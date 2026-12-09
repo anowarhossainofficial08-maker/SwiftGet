@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Play in VLC",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Play any web video in VLC media player with one click: videos on the page, links, and detected streams (HLS, DASH, MP4). Only needs VLC installed.",
   "permissions": [
     "contextMenus",
@@ -42,6 +42,16 @@
     "128": "icons/icon128.png"
   },
   "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "hook.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_start"
+    },
     {
       "matches": [
         "<all_urls>"
