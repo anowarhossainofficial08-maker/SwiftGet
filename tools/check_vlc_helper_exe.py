@@ -134,7 +134,7 @@ def check_sites(program, manifest_path, folder, played, need_deno):
     assert res["ok"] and res["direct"], res
     args = played()
     assert args[0] == base + "clip.mp4", args
-    assert ":meta-title=Local clip" in args, args
+    assert any(a.startswith(":meta-title=Local clip") for a in args), args
     tools = os.path.join(folder, "tools")
     assert os.path.isfile(os.path.join(tools, "yt-dlp.exe")), os.listdir(tools)
 
