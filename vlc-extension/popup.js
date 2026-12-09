@@ -31,7 +31,7 @@ async function showStreams() {
     if (s.playing) kind.textContent = "▶ " + s.kind;
     const url = Object.assign(document.createElement("span"), {
       className: "url",
-      textContent: [fmtSize(s.size), s.label || shortUrl(s.url)].filter(Boolean).join(" · "),
+      textContent: [s.info, fmtSize(s.size), s.label || shortUrl(s.url)].filter(Boolean).join(" · "),
       title: s.label || s.url,
     });
     const btn = Object.assign(document.createElement("button"), { textContent: "▶ Play" });

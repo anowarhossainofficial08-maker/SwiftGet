@@ -79,12 +79,57 @@ function dispositionName(value) {
 }
 
 function updateBadge(tabId) {
-  const n = (found.get(tabId) || []).length;
+  const n = rankedStreams(tabId).length;
   browser.browserAction.setBadgeBackgroundColor({ color: "#e85d00", tabId }).catch(() => {});
   browser.browserAction.setBadgeText({ text: n ? String(n) : "", tabId }).catch(() => {});
 }
 
+// One HLS video = a master playlist plus one playlist per quality (and subtitle/audio tracks).
+// Only the master is listed; the playlists it names are remembered here and left out.
+const children = new Map(); // tabId -> Set of addresses that belong to a listed master
+
+function parseMaster(text, base) {
+  const uris = new Set();
+  const heights = [];
+  const lines = text.split(/\r?\n/).map((l) => l.trim());
+  lines.forEach((line, i) => {
+    if (line.startsWith("#EXT-X-STREAM-INF")) {
+      const res = /RESOLUTION=\d+x(\d+)/.exec(line);
+      if (res) heights.push(parseInt(res[1], 10));
+      const next = lines.slice(i + 1).find((l) => l && !l.startsWith("#"));
+      if (next) uris.add(absolute(next, base));
+    }
+    const media = /^#EXT-X-(MEDIA|I-FRAME-STREAM-INF):.*URI="([^"]*)"/.exec(line);
+    if (media) uris.add(absolute(media[2], base));
+  });
+  const qualities = new Set(heights).size || uris.size;
+  const best = heights.length ? `, up to ${Math.max(...heights)}p` : "";
+  return { uris, info: `${qualities} ${qualities === 1 ? "quality" : "qualities"}${best}` };
+}
+
+function applyMaster(tabId, masterUrl, text) {
+  const { uris, info } = parseMaster(text, /^https?:/i.test(masterUrl) ? masterUrl : "http://invalid.invalid/");
+  uris.delete(masterUrl);
+  const set = children.get(tabId) || new Set();
+  uris.forEach((u) => set.add(u));
+  children.set(tabId, set);
+  const list = (found.get(tabId) || []).filter((x) => !set.has(x.url));
+  for (const x of list) if (x.url === masterUrl) { x.info = info; x.parsed = true; }
+  found.set(tabId, list);
+  updateBadge(tabId);
+}
+
+async function learnMaster(tabId, entry) {
+  try {
+    applyMaster(tabId, entry.url, entry.text || await fetchText(entry.url));
+  } catch (e) {
+    // Could not read it: same-site quality playlists are hidden by guess (see rankedStreams).
+    for (const x of found.get(tabId) || []) if (x.url === entry.url) x.parsed = false;
+  }
+}
+
 function remember(tabId, entry) {
+  if ((children.get(tabId) || new Set()).has(entry.url)) return;
   let list = found.get(tabId);
   if (!list) { list = []; found.set(tabId, list); }
   const i = list.findIndex((x) => x.url === entry.url);
@@ -97,6 +142,10 @@ function remember(tabId, entry) {
   list.push(entry);
   if (list.length > MAX_PER_TAB) list.splice(0, list.length - MAX_PER_TAB);
   updateBadge(tabId);
+  if (entry.kind === "HLS" && entry.master && entry.parsed === undefined) {
+    entry.parsed = null; // being read
+    learnMaster(tabId, entry);
+  }
 }
 
 // The Referer the browser really sent ("" = none, e.g. pages with referrerpolicy="no-referrer").
@@ -191,6 +240,7 @@ browser.webRequest.onBeforeRequest.addListener((d) => {
   if (d.type === "main_frame") {
     // A real page load starts a fresh list (address changes made by the page itself do not).
     found.delete(d.tabId);
+    children.delete(d.tabId);
     updateBadge(d.tabId);
     return;
   }
@@ -199,6 +249,7 @@ browser.webRequest.onBeforeRequest.addListener((d) => {
 
 browser.tabs.onRemoved.addListener((tabId) => {
   found.delete(tabId);
+  children.delete(tabId);
 });
 
 // Playlists that a player builds inside the page and hands over as a blob: address
@@ -269,8 +320,15 @@ async function scanTab(tabId) {
 }
 
 // Best guesses first: what is playing, then stream manifests, then big files, newest first.
+function hostOf(url) {
+  try { return new URL(url).host; } catch (e) { return ""; }
+}
+
 function rankedStreams(tabId) {
-  const list = (found.get(tabId) || []).slice().reverse();
+  let list = (found.get(tabId) || []).slice().reverse();
+  // A master we could not read: its quality playlists are probably the other HLS from that site.
+  const unread = new Set(list.filter((x) => x.master && x.parsed === false).map((x) => hostOf(x.url)));
+  if (unread.size) list = list.filter((x) => x.kind !== "HLS" || x.master || !unread.has(hostOf(x.url)));
   const score = (x) => (x.playing ? 4 : 0) + (x.kind === "HLS" || x.kind === "DASH" ? 2 : 1) + (x.master ? 1 : 0);
   return list.sort((a, b) => score(b) - score(a) || (b.size || 0) - (a.size || 0) || (b.area || 0) - (a.area || 0));
 }
