@@ -26,7 +26,9 @@ async function showStreams() {
   streamsEl.replaceChildren(...list.map((s) => {
     const row = document.createElement("div");
     row.className = "stream";
-    const kind = Object.assign(document.createElement("span"), { className: "kind", textContent: s.kind });
+    const kind = Object.assign(document.createElement("span"), {
+      className: "kind", textContent: s.kind, title: s.playing ? "Playing now" : "" });
+    if (s.playing) kind.textContent = "▶ " + s.kind;
     const url = Object.assign(document.createElement("span"), {
       className: "url",
       textContent: [fmtSize(s.size), shortUrl(s.url)].filter(Boolean).join(" · "),
@@ -36,7 +38,7 @@ async function showStreams() {
     btn.addEventListener("click", async () => {
       btn.textContent = "…";
       const res = await browser.runtime.sendMessage({
-        type: "playUrl", url: s.url, referrer: tab.url, title: tab.title, tabId: tab.id,
+        type: "playUrl", url: s.url, referrer: s.referrer || tab.url, title: tab.title, tabId: tab.id,
       });
       btn.textContent = res && res.ok ? "✓" : "✗";
       if (res && res.ok) setTimeout(() => window.close(), 900);

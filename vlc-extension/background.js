@@ -49,23 +49,34 @@ function header(headers, name) {
   return h ? h.value || "" : "";
 }
 
-function classify(url, contentType) {
+// isMedia: the browser itself loads it as media (<video>/<audio>), whatever the server
+// calls it - many sites send movies as "application/octet-stream" without a file extension.
+function classify(url, contentType, isMedia = false, fileName = "") {
   let u;
   try { u = new URL(url); } catch (e) { return null; }
   if (!/^https?:$/.test(u.protocol)) return null;
   const ct = (contentType || "").split(";")[0].trim().toLowerCase();
-  const ext = extOf(url);
+  const ext = extOf(url) || extOf("http://x/" + (fileName || ""));
   if (/mpegurl/.test(ct) || ext === "m3u8") return "HLS";
   if (ct === "application/dash+xml" || ext === "mpd") return "DASH";
   if (PIECE_HOSTS.test(u.hostname)) return null;
   if (SEGMENT_EXT.has(ext) || ct === "video/mp2t" || ct === "video/iso.segment") return null;
   if (/[?&](range|bytestart|byteend)=/i.test(u.search)) return null;
+  // Playlists hidden behind scripts: /stream.m3u8.php, /hls/index?format=m3u8, ...
+  if (/m3u8/i.test(u.pathname + u.search) && !/^(image|text\/css|font)/.test(ct)) return "HLS";
+  if (/\.mpd\b/i.test(u.pathname)) return "DASH";
   if (EXT_KIND[ext]) return EXT_KIND[ext];
   if (ct.startsWith("video/") || ct.startsWith("audio/")) {
     const sub = ct.split("/")[1].replace(/^x-/, "");
     return (EXT_KIND[sub] || sub).toUpperCase().slice(0, 6);
   }
+  if (isMedia && !ct.startsWith("image/") && !ct.startsWith("text/")) return "Video";
   return null;
+}
+
+function dispositionName(value) {
+  const m = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(value || "");
+  try { return m ? decodeURIComponent(m[1]) : ""; } catch (e) { return m[1]; }
 }
 
 function pageKey(url) {
@@ -91,7 +102,8 @@ function remember(tabId, entry) {
 browser.webRequest.onHeadersReceived.addListener((d) => {
   if (d.tabId < 0 || d.statusCode >= 400) return;
   const type = header(d.responseHeaders, "content-type");
-  const kind = classify(d.url, type);
+  const kind = classify(d.url, type, d.type === "media",
+    dispositionName(header(d.responseHeaders, "content-disposition")));
   if (!kind) return;
   const size = parseInt(header(d.responseHeaders, "content-length"), 10);
   // Content-Range "bytes 0-1/12345" gives the full size of ranged requests.
@@ -101,6 +113,8 @@ browser.webRequest.onHeadersReceived.addListener((d) => {
     kind,
     type: type.split(";")[0],
     size: total ? parseInt(total[1], 10) : (size > 0 ? size : -1),
+    // The page (or embedded player frame) that loaded it: servers often check this.
+    referrer: d.documentUrl || d.originUrl || "",
     time: Date.now(),
   });
 }, {
@@ -124,11 +138,51 @@ browser.tabs.onRemoved.addListener((tabId) => {
   tabPage.delete(tabId);
 });
 
-// Best guesses first: stream manifests, then big direct files, newest first.
+// Look at the <video>/<audio> elements of every frame (embedded players live in iframes).
+// This also finds videos that were already loaded before the add-on was installed.
+const SCAN_CODE = `(() => {
+  const out = [];
+  for (const el of document.querySelectorAll("video, audio, video source, audio source")) {
+    const media = el.tagName === "SOURCE" ? el.parentElement : el;
+    const src = el.tagName === "SOURCE" ? el.src : (el.currentSrc || el.src || "");
+    if (!/^https?:/i.test(src)) continue;
+    out.push({ url: src, playing: !!(media && media.currentTime > 0 && !media.paused),
+               area: media ? (media.clientWidth * media.clientHeight) : 0 });
+  }
+  return { page: location.href, items: out };
+})();`;
+
+async function scanTab(tabId) {
+  let frames = [];
+  try {
+    frames = await browser.tabs.executeScript(tabId, { allFrames: true, code: SCAN_CODE });
+  } catch (e) {
+    return; // about: pages, addons.mozilla.org, ...
+  }
+  for (const frame of frames || []) {
+    if (!frame || !Array.isArray(frame.items)) continue;
+    for (const item of frame.items) {
+      const known = (found.get(tabId) || []).find((x) => x.url === item.url);
+      if (known) { known.playing = item.playing; known.area = item.area; continue; }
+      remember(tabId, {
+        url: item.url,
+        kind: classify(item.url, "", true) || "Video",
+        type: "",
+        size: -1,
+        referrer: frame.page || "",
+        playing: item.playing,
+        area: item.area,
+        time: Date.now(),
+      });
+    }
+  }
+}
+
+// Best guesses first: what is playing, then stream manifests, then big files, newest first.
 function rankedStreams(tabId) {
   const list = (found.get(tabId) || []).slice().reverse();
-  const score = (x) => (x.kind === "HLS" || x.kind === "DASH" ? 2 : 1);
-  return list.sort((a, b) => score(b) - score(a) || (b.size || 0) - (a.size || 0));
+  const score = (x) => (x.playing ? 4 : 0) + (x.kind === "HLS" || x.kind === "DASH" ? 2 : 1);
+  return list.sort((a, b) => score(b) - score(a) || (b.size || 0) - (a.size || 0) || (b.area || 0) - (a.area || 0));
 }
 
 // ---------------------------------------------------------------- choosing what VLC gets
@@ -154,7 +208,7 @@ function pickForTab(tabId, pageUrl) {
   const site = vlcSiteUrl(pageUrl);
   if (site) return { url: site, referrer: "" };
   const best = rankedStreams(tabId)[0];
-  if (best) return { url: best.url, referrer: pageUrl };
+  if (best) return { url: best.url, referrer: best.referrer || pageUrl };
   return null;
 }
 
@@ -259,10 +313,12 @@ async function playTab(tabId, pageUrl, title) {
     pageUrl = pageUrl || tab.url;
     title = title == null ? tab.title : title;
   }
+  await scanTab(tabId);
   const pick = pickForTab(tabId, pageUrl);
   if (!pick) {
     flashBadge(tabId, "?", "#8a4b00");
-    const error = "No video found on this page yet. Start the video in the page first, then try again.";
+    const error = "No video found yet. Play the video for a few seconds and try again. "
+      + "If it still fails, reload the page (F5), play the video, then try again.";
     notify(error);
     return { ok: false, error };
   }
@@ -317,7 +373,7 @@ browser.runtime.onMessage.addListener((msg, sender) => {
     case "settings":
       return settings();
     case "streams":
-      return Promise.resolve(rankedStreams(msg.tabId));
+      return scanTab(msg.tabId).then(() => rankedStreams(msg.tabId));
     case "playElement": // the button on a video
       return playElement(senderTab, msg.src, msg.pageUrl, msg.title);
     case "playTab": // popup
