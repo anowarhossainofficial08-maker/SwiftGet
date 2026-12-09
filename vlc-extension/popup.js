@@ -73,6 +73,19 @@ document.getElementById("play").addEventListener("click", async (e) => {
   }
 });
 
+// For bug reports: copies a short description of the page's video and its playlist.
+document.getElementById("report").addEventListener("click", async () => {
+  const state = document.getElementById("reportState");
+  state.textContent = "Reading…";
+  const text = await browser.runtime.sendMessage({ type: "report", tabId: tab.id });
+  try {
+    await navigator.clipboard.writeText(text);
+    state.textContent = "Copied. Paste it in your message.";
+  } catch (e) {
+    state.textContent = "Could not copy: " + e.message;
+  }
+});
+
 (async () => {
   [tab] = await browser.tabs.query({ active: true, currentWindow: true });
   setupSettings();

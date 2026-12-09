@@ -442,6 +442,106 @@ function playElement(tabId, src, pageUrl, title) {
   return playTab(tabId, pageUrl, title);
 }
 
+// ---------------------------------------------------------------- "Copy stream details"
+// A short text report for bug reports: what the browser plays, and how the HLS playlist
+// describes it (length, number of pieces, live or not). Long addresses are shortened.
+const DURATION_CODE = `(() => [...document.querySelectorAll("video")].map((v) => ({
+  duration: v.duration, time: v.currentTime, blob: (v.currentSrc || "").startsWith("blob:"),
+  size: v.videoWidth + "x" + v.videoHeight })))();`;
+
+function shortRef(text, base) {
+  try {
+    const u = new URL(text, base);
+    // Long path parts are cut: enough to see the shape, without access tokens.
+    const parts = u.pathname.split("/").map((p) => (p.length > 6 ? p.slice(0, 4) + "…" : p));
+    const path = parts.length > 6 ? parts.slice(0, 6).join("/") + "/…" : parts.join("/");
+    return u.host + path + (u.search ? "?…" : "");
+  } catch (e) {
+    return text.length > 48 ? text.slice(0, 48) + "…" : text;
+  }
+}
+
+function shortenPlaylist(text, base) {
+  return text.split(/\r?\n/).map((line) => {
+    if (!line || line.startsWith("#")) {
+      return line.replace(/URI="([^"]*)"/g, (m, uri) => `URI="${shortRef(uri, base)}"`);
+    }
+    return shortRef(line.trim(), base);
+  });
+}
+
+function hms(sec) {
+  if (!isFinite(sec)) return String(sec);
+  const s = Math.round(sec);
+  return `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function describeMedia(text) {
+  const durations = [...text.matchAll(/#EXTINF:\s*([-\d.]+)/g)].map((m) => parseFloat(m[1]));
+  const total = durations.reduce((a, b) => a + (b > 0 ? b : 0), 0);
+  const counts = {};
+  for (const d of durations) counts[d] = (counts[d] || 0) + 1;
+  const common = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 5)
+    .map(([d, n]) => `${d}s×${n}`).join(", ");
+  const hosts = new Set(text.split(/\r?\n/).filter((l) => l && !l.startsWith("#"))
+    .map((l) => { try { return new URL(l, "http://relative.invalid/").host; } catch (e) { return "?"; } }));
+  return [
+    `pieces: ${durations.length}, total by playlist: ${hms(total)} (${Math.round(total)} s)`,
+    `most common piece lengths: ${common || "-"}`,
+    `ENDLIST: ${/#EXT-X-ENDLIST/.test(text) ? "yes" : "NO (looks live)"}, `
+      + `type: ${(/#EXT-X-PLAYLIST-TYPE:(\w+)/.exec(text) || [, "-"])[1]}, `
+      + `discontinuities: ${(text.match(/#EXT-X-DISCONTINUITY\b/g) || []).length}, `
+      + `encrypted: ${/#EXT-X-KEY:METHOD=(?!NONE)/.test(text) ? "yes" : "no"}`,
+    `piece hosts: ${[...hosts].join(", ")}`,
+  ];
+}
+
+async function fetchText(url) {
+  const res = await fetch(url, { credentials: "include", cache: "no-store" });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.text()).slice(0, 2e6);
+}
+
+async function streamReport(tabId) {
+  const tab = await tabInfo(tabId);
+  const out = [`Play in VLC ${browser.runtime.getManifest().version} – stream details`,
+    `page: ${tab ? shortRef(tab.url) : "?"}`];
+  try {
+    const frames = await browser.tabs.executeScript(tabId, { allFrames: true, code: DURATION_CODE });
+    const vids = [].concat(...(frames || []).filter(Array.isArray));
+    for (const v of vids) {
+      out.push(`browser video: length ${hms(v.duration)}, at ${hms(v.time)}, ${v.size}${v.blob ? ", blob" : ""}`);
+    }
+    if (!vids.length) out.push("browser video: none found");
+  } catch (e) {
+    out.push("browser video: cannot look (" + e.message + ")");
+  }
+  await scanTab(tabId);
+  const streams = rankedStreams(tabId);
+  out.push(`found: ${streams.map((x) => x.kind + (x.master ? "(master)" : "")).join(", ") || "nothing"}`);
+  const hls = streams.find((x) => x.kind === "HLS");
+  if (!hls) return out.join("\n");
+  out.push("", `HLS: ${hls.label || shortRef(hls.url)}`, `referrer: ${hls.referrer === "" ? "(none)" : shortRef(hls.referrer || "-")}`);
+  try {
+    let base = hls.url.startsWith("inline:") ? "http://relative.invalid/" : hls.url;
+    let text = hls.text || await fetchText(hls.url);
+    if (/#EXT-X-STREAM-INF/.test(text)) {
+      out.push("--- master playlist ---", ...shortenPlaylist(text, base).slice(0, 20));
+      const lines = text.split(/\r?\n/);
+      const i = lines.findIndex((l) => l.startsWith("#EXT-X-STREAM-INF"));
+      const variant = lines.slice(i + 1).find((l) => l.trim() && !l.startsWith("#"));
+      base = new URL(variant.trim(), base).href;
+      text = await fetchText(base);
+    }
+    const lines = shortenPlaylist(text, base);
+    out.push("--- media playlist ---", ...describeMedia(text), "--- first lines ---", ...lines.slice(0, 15),
+      "--- last lines ---", ...lines.filter((l) => l !== "").slice(-6));
+  } catch (e) {
+    out.push("could not read the playlist: " + e.message);
+  }
+  return out.join("\n");
+}
+
 // ---------------------------------------------------------------- menus, shortcut, messages
 async function setupMenus() {
   try { await browser.contextMenus.removeAll(); } catch (e) { /* ignore */ }
@@ -488,6 +588,8 @@ browser.runtime.onMessage.addListener((msg, sender) => {
       return playElement(senderTab, msg.src, msg.pageUrl, msg.title);
     case "playTab": // popup
       return playTab(msg.tabId, null, null);
+    case "report": // popup: "Copy stream details"
+      return streamReport(msg.tabId).catch((e) => "report failed: " + e.message);
     case "playUrl": { // a detected stream, from the popup
       const entry = (found.get(msg.tabId) || []).find((x) => x.url === msg.url);
       return play({ url: msg.url, text: entry && entry.text, title: msg.title, tabId: msg.tabId,

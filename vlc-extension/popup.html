@@ -33,6 +33,9 @@
     .status a { color: inherit; }
     #error { color: #c62828; margin-top: 6px; }
     small { color: var(--muted); }
+    .help { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+    button.link { border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit;
+                  text-decoration: underline; }
     code { font-size: 12px; }
   </style>
 </head>
@@ -50,6 +53,10 @@
   <label><input type="checkbox" id="overlay"> Show "Play in VLC" button on videos</label>
   <label><input type="checkbox" id="pauseVideo"> Pause the browser video when sent to VLC</label>
   <small>Right-click a video, link or tab &rarr; "Play in VLC" also works. Shortcut: Alt+Shift+V.</small>
+  <div class="help">
+    <button id="report" class="link">Copy stream details</button>
+    <span id="reportState"></span>
+  </div>
   <script src="popup.js"></script>
 </body>
 </html>
