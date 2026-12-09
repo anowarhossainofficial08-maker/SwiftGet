@@ -49,6 +49,7 @@ def talk(program, manifest_path, *messages):
 
 
 def main(exe):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     exe = os.path.abspath(exe)
     run(exe, "--install", "--quiet")
     manifest_path = winreg.QueryValue(winreg.HKEY_CURRENT_USER, REG_KEY)

@@ -541,7 +541,7 @@ def last_error(stderr):
 
 def resolve(ytdlp, url, js):
     cmd = list(ytdlp) + ["--ignore-config", "--no-playlist", "--playlist-items", "1", "--no-warnings", "--no-progress",
-                         "-J", "-f", FORMAT]
+                         "--encoding", "utf-8", "-J", "-f", FORMAT]
     if js:
         cmd += ["--no-js-runtimes", "--js-runtimes", js]
     res = run_tool(cmd + ["--", url], RESOLVE_TIMEOUT)
