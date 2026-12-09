@@ -21,8 +21,7 @@ async function settings() {
 // ---------------------------------------------------------------- stream detection
 // Media requests seen in each tab, so pages whose <video> uses blob: (HLS/DASH players)
 // can still be played: the manifest (.m3u8 / .mpd) or file is picked up here.
-const found = new Map();   // tabId -> [{url, kind, size, type, time}]
-const tabPage = new Map(); // tabId -> page URL (without #hash) the list belongs to
+const found = new Map();   // tabId -> [{url, kind, size, type, referrer, time, ...}]
 
 const EXT_KIND = {
   m3u8: "HLS", mpd: "DASH",
@@ -79,10 +78,6 @@ function dispositionName(value) {
   try { return m ? decodeURIComponent(m[1]) : ""; } catch (e) { return m[1]; }
 }
 
-function pageKey(url) {
-  return (url || "").split("#")[0];
-}
-
 function updateBadge(tabId) {
   const n = (found.get(tabId) || []).length;
   browser.browserAction.setBadgeBackgroundColor({ color: "#e85d00", tabId }).catch(() => {});
@@ -93,7 +88,11 @@ function remember(tabId, entry) {
   let list = found.get(tabId);
   if (!list) { list = []; found.set(tabId, list); }
   const i = list.findIndex((x) => x.url === entry.url);
-  if (i >= 0) list.splice(i, 1);
+  if (i >= 0) {
+    const old = list.splice(i, 1)[0];
+    entry = { ...old, ...entry, master: old.master || entry.master,
+              size: entry.size > 0 ? entry.size : old.size, referrer: entry.referrer || old.referrer };
+  }
   list.push(entry);
   if (list.length > MAX_PER_TAB) list.splice(0, list.length - MAX_PER_TAB);
   updateBadge(tabId);
@@ -122,20 +121,56 @@ browser.webRequest.onHeadersReceived.addListener((d) => {
   types: ["media", "xmlhttprequest", "object", "other", "main_frame", "sub_frame"],
 }, ["responseHeaders"]);
 
-browser.tabs.onUpdated.addListener((tabId, info) => {
-  if (!info.url) return;
-  const key = pageKey(info.url);
-  if (tabPage.get(tabId) !== key) {
-    tabPage.set(tabId, key);
-    // A new page starts a fresh list; keep what it loaded in the last moment.
-    found.set(tabId, (found.get(tabId) || []).filter((x) => Date.now() - x.time < 1500));
-    updateBadge(tabId);
+// Many players load their playlist from an address that hides what it is (no .m3u8, sent
+// as text/plain, octet-stream, JSON ...). Peek at the first bytes of script-loaded responses:
+// a playlist starts with "#EXTM3U" (HLS) or "<MPD" (DASH). Only the first chunk is looked at,
+// then the response flows on untouched.
+const SNIFF_SKIP = /\.(js|mjs|css|woff2?|ttf|otf|eot|svg|gif|ico|webp|avif|jpe?g|png|bmp|ts|m4s|m4v|mp4|webm|mkv|mp3|aac|m4a|wasm|map|vtt|srt)$/i;
+
+function sniff(buffer) {
+  const bytes = new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 1024));
+  let text = "";
+  for (const b of bytes) text += String.fromCharCode(b);
+  text = text.replace(/^(\xEF\xBB\xBF|\uFEFF)/, "").trimStart();
+  if (text.startsWith("#EXTM3U")) return { kind: "HLS", master: text.includes("#EXT-X-STREAM-INF") };
+  if (/^(<\?xml[^>]*\?>\s*)?<MPD[\s>]/i.test(text)) return { kind: "DASH", master: true };
+  return null;
+}
+
+function watchResponse(d) {
+  if (d.tabId < 0 || typeof browser.webRequest.filterResponseData !== "function") return;
+  let path;
+  try { path = new URL(d.url).pathname; } catch (e) { return; }
+  if (SNIFF_SKIP.test(path)) return;
+  let filter;
+  try { filter = browser.webRequest.filterResponseData(d.requestId); } catch (e) { return; }
+  filter.ondata = (event) => {
+    filter.write(event.data); // the page always gets its data first
+    try {
+      const hit = sniff(event.data);
+      if (hit) {
+        remember(d.tabId, { url: d.url, kind: hit.kind, master: hit.master, type: "", size: -1,
+                            referrer: d.documentUrl || d.originUrl || "", time: Date.now() });
+      }
+    } catch (e) { /* ignore */ }
+    filter.disconnect();
+  };
+  filter.onstop = () => { try { filter.close(); } catch (e) { /* already done */ } };
+  filter.onerror = () => {};
+}
+
+browser.webRequest.onBeforeRequest.addListener((d) => {
+  if (d.type === "main_frame") {
+    // A real page load starts a fresh list (address changes made by the page itself do not).
+    found.delete(d.tabId);
+    updateBadge(d.tabId);
+    return;
   }
-});
+  watchResponse(d);
+}, { urls: ["http://*/*", "https://*/*"], types: ["main_frame", "xmlhttprequest", "other"] }, ["blocking"]);
 
 browser.tabs.onRemoved.addListener((tabId) => {
   found.delete(tabId);
-  tabPage.delete(tabId);
 });
 
 // Look at the <video>/<audio> elements of every frame (embedded players live in iframes).
@@ -181,7 +216,7 @@ async function scanTab(tabId) {
 // Best guesses first: what is playing, then stream manifests, then big files, newest first.
 function rankedStreams(tabId) {
   const list = (found.get(tabId) || []).slice().reverse();
-  const score = (x) => (x.playing ? 4 : 0) + (x.kind === "HLS" || x.kind === "DASH" ? 2 : 1);
+  const score = (x) => (x.playing ? 4 : 0) + (x.kind === "HLS" || x.kind === "DASH" ? 2 : 1) + (x.master ? 1 : 0);
   return list.sort((a, b) => score(b) - score(a) || (b.size || 0) - (a.size || 0) || (b.area || 0) - (a.area || 0));
 }
 
