@@ -57,6 +57,10 @@ jobs:
           }
           exit 0
 
+      # "Play in VLC" Firefox add-on + its helper (PlayInVLC-firefox.xpi, PlayInVLC-helper.zip)
+      - name: Build Play in VLC add-on
+        run: python tools/build_vlc_firefox.py dist
+
       # Code signing. If the repository has the secrets SIGN_PFX_BASE64 (a .pfx file encoded
       # as base64) and SIGN_PFX_PASSWORD, that certificate is used. Otherwise a fresh
       # self-signed "SwiftGet" certificate is made for this build; its private key only
@@ -147,13 +151,15 @@ jobs:
           $version = python -c "import swiftget; print(swiftget.VERSION)"
           $tag = "swiftget-v$version"
           Compress-Archive -Path portable/SwiftGet -DestinationPath SwiftGet-portable.zip -Force
-          $files = @("dist-installer/SwiftGet-Setup.exe", "SwiftGet-portable.zip", "dist/SwiftGet-firefox.xpi")
+          $files = @("dist-installer/SwiftGet-Setup.exe", "SwiftGet-portable.zip", "dist/SwiftGet-firefox.xpi",
+            "dist/PlayInVLC-firefox.xpi", "dist/PlayInVLC-helper.zip")
           $notes = @"
           SwiftGet Download Manager $version
 
           Install: download SwiftGet-Setup.exe, right-click > Properties > Unblock > OK, then run it and click Next > Install > Finish.
           The welcome screen then shows how to add the browser extension (one time).
           Firefox: use SwiftGet-firefox.xpi (see the README for the steps).
+          Play videos in VLC from Firefox: PlayInVLC-firefox.xpi + PlayInVLC-helper.zip (see the README).
 
           SwiftGet-portable.zip is the same app without installing.
           "@

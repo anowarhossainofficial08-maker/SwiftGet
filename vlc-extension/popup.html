@@ -1,0 +1,63 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <style>
+    :root { color-scheme: light dark; --bg:#fff; --fg:#1f1f1f; --muted:#666; --line:#e3e3e3; --card:#f6f6f6;
+            --accent:#e85d00; --accent2:#ff6f0f; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg:#202124; --fg:#eee; --muted:#aaa; --line:#3a3a3a; --card:#2a2b2e; }
+    }
+    body { font: 13px "Segoe UI", system-ui, sans-serif; margin: 0; padding: 14px; width: 330px;
+           background: var(--bg); color: var(--fg); }
+    h1 { font-size: 15px; margin: 0 0 10px; display: flex; align-items: center; gap: 8px; }
+    h1 img { width: 20px; height: 20px; }
+    .status { padding: 6px 8px; border-radius: 6px; margin-bottom: 10px; line-height: 1.35; }
+    .on { background: #e6f4ea; color: #1e6b34; }
+    .warn { background: #fff4e5; color: #8a4b00; }
+    .off { background: #fce8e6; color: #a50e0e; }
+    button.main { width: 100%; padding: 9px; border: 0; border-radius: 8px; background: var(--accent); color: #fff;
+                  font: 600 14px inherit; font-family: inherit; cursor: pointer; }
+    button.main:hover { background: var(--accent2); }
+    h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 14px 0 6px; }
+    #streams { max-height: 190px; overflow-y: auto; }
+    .stream { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; background: var(--card);
+              margin-bottom: 4px; }
+    .stream .kind { font-weight: 700; font-size: 11px; color: var(--accent); min-width: 38px; }
+    .stream .url { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+    .stream button { border: 1px solid var(--line); background: var(--bg); color: var(--fg); border-radius: 5px;
+                     cursor: pointer; padding: 3px 8px; }
+    .stream button:hover { border-color: var(--accent); }
+    .empty { color: var(--muted); }
+    label { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
+    select { font: inherit; }
+    small { color: var(--muted); }
+    code { font-size: 12px; }
+  </style>
+</head>
+<body>
+  <h1><img src="icons/icon48.png" alt="">Play in VLC</h1>
+  <div id="status" class="status">Checking the VLC helper…</div>
+  <button id="play" class="main">▶ Play this page in VLC</button>
+
+  <h2>Videos found on this page</h2>
+  <div id="streams"><div class="empty">Nothing yet. Start the video in the page, then open this again.</div></div>
+
+  <h2>Settings</h2>
+  <label><input type="checkbox" id="overlay"> Show "Play in VLC" button on videos</label>
+  <label><input type="checkbox" id="pauseVideo"> Pause the browser video when VLC starts</label>
+  <label><input type="checkbox" id="useYtdlp"> Use yt-dlp for YouTube and other sites</label>
+  <label>Quality
+    <select id="maxHeight">
+      <option value="0">Best</option>
+      <option value="2160">Up to 2160p</option>
+      <option value="1080">Up to 1080p</option>
+      <option value="720">Up to 720p</option>
+      <option value="480">Up to 480p</option>
+    </select>
+  </label>
+  <label><input type="checkbox" id="m3uFallback"> Without the helper, save a .m3u playlist</label>
+  <small>Right-click a video, link or tab &rarr; "Play in VLC" also works. Shortcut: Alt+Shift+V.</small>
+  <script src="popup.js"></script>
+</body>
+</html>
