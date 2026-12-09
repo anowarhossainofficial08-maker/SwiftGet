@@ -140,7 +140,8 @@ sign ছাড়াই স্থায়ী install করা যায়। 
   tab-এ **Play in VLC**। Shortcut: **Alt+Shift+V**।
 - Toolbar-এর কমলা ▶ বাটন পেজে পাওয়া ভিডিও/stream-এর (HLS `.m3u8`, DASH `.mpd`, MP4, WebM, MP3 …) তালিকা দেখায়।
   বাটনের উপরের সংখ্যাটা বলে কয়টা পাওয়া গেছে।
-- YouTube (Shorts সহ), Vimeo, Dailymotion, SoundCloud-এর পেজ VLC নিজেই খোলে।
+- YouTube (Shorts সহ), Vimeo, Dailymotion, SoundCloud-এর পেজ VLC নিজেই খোলে। Helper থাকলে YouTube, Facebook,
+  Instagram, X/Twitter, TikTok, Twitch, Reddit ইত্যাদি সাইট [yt-dlp](https://github.com/yt-dlp/yt-dlp) দিয়ে খোলে (নিচে দেখুন)।
 - Browser যে Referrer আসলে পাঠিয়েছে (বা পাঠায়নি) ঠিক সেটাই, আর User-Agent ফাইলে লেখা থাকে, VLC সেগুলো পাঠায়।
 - অনেক movie সাইটের player ভিডিওর playlist লুকিয়ে রাখে (`.m3u8` ছাড়া link, `text/plain` type, বা browser-এর ভেতরেই
   বানানো `blob:` playlist)। Add-on এগুলোও চিনে নেয়। শেষেরটার জন্য পাশে `… - stream.m3u8` নামে আরেকটা ফাইল সেভ হয়,
@@ -155,6 +156,14 @@ sign ছাড়াই স্থায়ী install করা যায়। 
 "Direct play is on" দেখাবে। Python বা অন্য কিছু লাগে না, admin-ও লাগে না।
 - Helper শুধু add-on-এর বানানো playlist নিজের folder-এ (`%LOCALAPPDATA%\PlayInVLC\playlists`) লিখে VLC চালায়, অন্য কিছু
   করে না। পুরোনো playlist এক দিন পর মুছে যায়। শুধু এই add-on-ই এর সাথে কথা বলতে পারে।
+- **YouTube ও অন্য সাইট:** YouTube ভিডিওর আসল address লুকানো আর ভিডিও-অডিও আলাদা থাকে, VLC-এর নিজের YouTube support
+  প্রায়ই নষ্ট হয়ে যায়। তাই helper [yt-dlp](https://github.com/yt-dlp/yt-dlp) দিয়ে আসল ভিডিও (1080p পর্যন্ত) আর অডিওর
+  address বের করে VLC-তে দুটো একসাথে চালায়। প্রথমবার YouTube চালালে helper yt-dlp আর
+  [Deno](https://github.com/denoland/deno) (YouTube-এর জন্য দরকার, মোট ~60 MB) তাদের অফিসিয়াল GitHub release থেকে
+  নামিয়ে checksum মিলিয়ে `%LOCALAPPDATA%\PlayInVLC\tools`-এ রাখে, তাই প্রথমবার এক-দুই মিনিট লাগতে পারে। yt-dlp
+  নিজে থেকে update হয় (৩ দিন পরপর, আর কোনো ভিডিও না খুললে সাথে সাথে)। yt-dlp কোনো সাইট না পড়তে পারলে add-on
+  পেজের ধরা stream চালায়।
+- পুরোনো helper (1.1.0) থাকলে popup বলবে "For YouTube, get the new helper": নতুন `.exe` নামিয়ে আবার double-click করুন।
 - সরাতে: `PlayInVLC-Helper.exe --uninstall`
 - Linux / macOS: `python3 vlc-helper/play_in_vlc_helper.py --install`
 - `.exe`-টা sign করা থাকলেও certificate self-signed, তাই প্রথমবার SmartScreen দেখাতে পারে: **More info → Run anyway**।
@@ -168,9 +177,11 @@ sign ছাড়াই স্থায়ী install করা যায়। 
 এই ফাইল রাখে।
 
 **যা মনে রাখবেন**
-- DRM দিয়ে সুরক্ষিত ভিডিও (Netflix, Prime Video ইত্যাদি) VLC-তে চলবে না।
+- **Netflix, Prime Video, Disney+ Hotstar, Hoichoi ইত্যাদি চলবে না:** এসব সাইট ভিডিও DRM (copy protection) দিয়ে
+  encrypt করে রাখে, browser-এর সুরক্ষিত player ছাড়া কোনো program (VLC-ও) সেটা দেখাতে পারে না। এসব সাইটে add-on
+  ভিডিওর উপর বাটন দেখায় না, আর ▶ চাপলে কারণটা বলে দেয়।
 - Login লাগে এমন কিছু সাইটের ভিডিও চলে না, কারণ browser-এর cookies VLC-তে যায় না।
-- YouTube চলে VLC-এর নিজের YouTube support দিয়ে। YouTube বদলালে মাঝে মাঝে এটা কাজ করা বন্ধ করে, তখন VLC update করুন।
+- Helper ছাড়া YouTube চলে VLC-এর নিজের YouTube support দিয়ে, যেটা প্রায়ই কাজ করে না। YouTube-এর জন্য helper নিন।
 - পেজে কোনো ভিডিও না পেলে "Start the video first" দেখায়। পেজের ভিডিওটা একবার চালু করে আবার চাপুন।
 
 ## ব্যবহার (Usage tips)

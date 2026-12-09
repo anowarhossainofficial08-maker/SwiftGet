@@ -14,25 +14,38 @@ Messages (only from the add-on id below; Firefox enforces this):
         The add-on already built the playlist(s). They are written to a fresh folder of the
         helper's own and VLC is started with the main one. Nothing else is accepted:
         plain file names, .m3u/.m3u8 only, limited sizes.
+    {"action": "site", "url": "https://www.youtube.com/watch?v=...", "title": "..."}
+        For YouTube and other sites whose video address is hidden or scrambled: yt-dlp
+        (https://github.com/yt-dlp/yt-dlp) works out the real video and audio addresses and
+        VLC is started with them. yt-dlp and, for YouTube, the Deno JavaScript runtime are
+        downloaded from their official GitHub releases into the helper's folder the first
+        time they are needed, and yt-dlp is kept up to date (sites change often).
 
 Optional settings file next to the installed helper: play_in_vlc_config.json
-    {"vlc_path": "D:\\\\Apps\\\\VLC\\\\vlc.exe"}
+    {"vlc_path": "D:\\\\Apps\\\\VLC\\\\vlc.exe",
+     "ytdlp_path": "C:\\\\Tools\\\\yt-dlp.exe",     (or a list, e.g. ["python3", "-m", "yt_dlp"])
+     "js_runtime": "node:C:\\\\Program Files\\\\nodejs\\\\node.exe"}
 
 Only the Python standard library is used.
 """
 
+import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import stat
 import struct
 import subprocess
 import sys
+import tempfile
 import time
+import urllib.request
 import uuid
+import zipfile
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 HOST_NAME = "play_in_vlc"
 EXTENSION_ID = "play-in-vlc@swiftget"
 IS_WINDOWS = sys.platform.startswith("win")
@@ -44,6 +57,7 @@ NAME_RE = re.compile(r"^[\w.\-()]{1,100}\.m3u8?$")
 MAX_FILES = 20
 MAX_TEXT = 5 * 1024 * 1024
 KEEP_SECONDS = 24 * 3600  # old playlist folders are removed after a day
+FEATURES = ["open", "site"]
 
 
 # ------------------------------------------------------------------ places
@@ -176,9 +190,9 @@ def _windows_registry_vlc():
 def find_vlc(cfg=None):
     """Command (list) that starts VLC, or None."""
     cfg = load_config() if cfg is None else cfg
-    custom = cfg.get("vlc_path")
+    custom = _custom_cmd(cfg.get("vlc_path"))
     if custom:
-        return [custom] if os.path.isfile(custom) else None
+        return custom if os.path.isfile(custom[0]) else None
     if IS_WINDOWS:
         found = _windows_registry_vlc()
         if found:
@@ -215,7 +229,7 @@ def find_vlc(cfg=None):
 def launch(cmd):
     """Start VLC so it keeps running after this helper exits (and never touches our stdout)."""
     kwargs = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL,
-              "close_fds": True}
+              "close_fds": True, "env": child_env()}
     if IS_WINDOWS:
         detached, new_group, breakaway = 0x00000008, 0x00000200, 0x01000000
         # Firefox runs native hosts in a job that is closed with them; break away from it.
@@ -281,13 +295,344 @@ def open_playlists(msg, runner=launch, cfg=None):
     return {"ok": True, "direct": True}
 
 
+# ------------------------------------------------------------------ sites (yt-dlp)
+# YouTube and many other sites do not show a plain video address: it is split into a video
+# and an audio stream and scrambled by the page's JavaScript. yt-dlp knows how to read them.
+DOWNLOADS = {
+    "ytdlp": "https://github.com/yt-dlp/yt-dlp/releases/latest/download/",
+    "deno": "https://github.com/denoland/deno/releases/latest/download/",
+}
+MAX_TOOL_BYTES = 300 * 1024 * 1024
+RESOLVE_TIMEOUT = 180
+UPDATE_EVERY = 3 * 24 * 3600
+URL_RE = re.compile(r"^(https?|rtmps?|rtsp|mms)://[^\s\x00-\x1f\x7f]+$", re.I)
+JS_HOSTS = re.compile(r"(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)$", re.I)
+# Best quality VLC handles smoothly: up to 1080p, plain video + audio files (not AV1, which
+# is heavy to decode); otherwise whatever single stream is best.
+FORMAT = ("bv*[height<=?1080][vcodec!^=av01][protocol^=http][protocol!*=dash]"
+          "+ba[protocol^=http][protocol!*=dash]/b[height<=?1080]/bv*+ba/b")
+
+
+class SiteError(Exception):
+    """yt-dlp could not turn the page into something VLC can play (message for the user)."""
+
+
+def tools_dir():
+    return os.path.join(install_dir(), "tools")
+
+
+def _arm():
+    return platform.machine().lower() in ("arm64", "aarch64")
+
+
+def ytdlp_asset():
+    if IS_WINDOWS:
+        return "yt-dlp.exe"
+    if IS_MAC:
+        return "yt-dlp_macos"
+    return "yt-dlp_linux_aarch64" if _arm() else "yt-dlp_linux"
+
+
+def deno_asset():
+    if IS_WINDOWS:
+        return "deno-x86_64-pc-windows-msvc.zip"
+    arch = "aarch64" if _arm() else "x86_64"
+    return f"deno-{arch}-apple-darwin.zip" if IS_MAC else f"deno-{arch}-unknown-linux-gnu.zip"
+
+
+def exe_name(name):
+    return name + ".exe" if IS_WINDOWS else name
+
+
+def child_env():
+    """Environment for programs we start: without the .exe's own PyInstaller settings."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("_MEI", "_PYI"))}
+    if FROZEN:
+        env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+        for key in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):
+            if key + "_ORIG" in env:
+                env[key] = env.pop(key + "_ORIG")
+            else:
+                env.pop(key, None)
+    return env
+
+
+def run_tool(cmd, timeout):
+    flags = 0x08000000 if IS_WINDOWS else 0  # CREATE_NO_WINDOW: no black console box
+    return subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout,
+                          env=child_env(), creationflags=flags)
+
+
+def http_get(url, dest=None, limit=MAX_TOOL_BYTES):
+    req = urllib.request.Request(url, headers={"User-Agent": "PlayInVLC-Helper/" + VERSION})
+    with urllib.request.urlopen(req, timeout=60) as res:
+        if dest is None:
+            return res.read(1024 * 1024)
+        total = 0
+        with open(dest, "wb") as out:
+            while True:
+                chunk = res.read(256 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > limit:
+                    raise OSError("download too large")
+                out.write(chunk)
+        return total
+
+
+def expected_sha256(sums, name):
+    """The checksum for `name` from a checksum file (a "hash  name" list, or a file for one asset)."""
+    text = sums.decode("utf-8", "replace")
+    hashes = []
+    for line in text.splitlines():
+        found = re.findall(r"\b[0-9a-fA-F]{64}\b", line)
+        if found and name in line:
+            return found[0].lower()
+        hashes += found
+    return hashes[0].lower() if len(hashes) == 1 else None
+
+
+def sha256_of(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def download_tool(kind):
+    """Fetch yt-dlp or Deno from its official release (checksum checked) into tools_dir()."""
+    folder = tools_dir()
+    os.makedirs(folder, exist_ok=True)
+    if kind == "ytdlp":
+        asset, sums_name, target = ytdlp_asset(), "SHA2-256SUMS", exe_name("yt-dlp")
+    else:
+        asset, target = deno_asset(), exe_name("deno")
+        sums_name = asset + ".sha256sum"
+    base = DOWNLOADS[kind]
+    want = expected_sha256(http_get(base + sums_name), asset)
+    if not want:
+        raise OSError(f"no checksum for {asset}")
+    fd, tmp = tempfile.mkstemp(dir=folder, suffix=".part")
+    os.close(fd)
+    try:
+        http_get(base + asset, tmp)
+        if sha256_of(tmp) != want:
+            raise OSError(f"{asset} did not match its checksum")
+        if asset.endswith(".zip"):
+            with zipfile.ZipFile(tmp) as z:
+                member = next((n for n in z.namelist() if os.path.basename(n) == target), None)
+                if not member:
+                    raise OSError(f"{target} is not in {asset}")
+                fd, unpacked = tempfile.mkstemp(dir=folder, suffix=".part")
+                with os.fdopen(fd, "wb") as out, z.open(member) as src:
+                    shutil.copyfileobj(src, out)
+            os.remove(tmp)
+            tmp = unpacked
+        if not IS_WINDOWS:
+            os.chmod(tmp, 0o755)
+        final = os.path.join(folder, target)
+        os.replace(tmp, final)
+        if kind == "ytdlp":
+            mark_updated()
+        return final
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
+def _custom_cmd(value):
+    if isinstance(value, str) and value:
+        return [value]
+    if isinstance(value, list) and value and all(isinstance(v, str) and v for v in value):
+        return list(value)
+    return None
+
+
+def find_ytdlp(cfg):
+    """(command, managed): managed means it lives in our tools folder and we keep it updated."""
+    custom = _custom_cmd(cfg.get("ytdlp_path"))
+    if custom:
+        return custom, False
+    ours = os.path.join(tools_dir(), exe_name("yt-dlp"))
+    if os.path.isfile(ours):
+        return [ours], True
+    found = shutil.which("yt-dlp")
+    if found:
+        return [found], False
+    return None, False
+
+
+def _node_ok(path):
+    try:
+        out = run_tool([path, "--version"], 15).stdout.decode("ascii", "replace")
+        return int(re.match(r"v?(\d+)", out.strip()).group(1)) >= 22
+    except (OSError, subprocess.SubprocessError, AttributeError, ValueError):
+        return False
+
+
+def find_js(cfg):
+    """The --js-runtimes value yt-dlp needs for YouTube, or None."""
+    custom = cfg.get("js_runtime")
+    if isinstance(custom, str) and custom:
+        return custom
+    ours = os.path.join(tools_dir(), exe_name("deno"))
+    if os.path.isfile(ours):
+        return "deno:" + ours
+    found = shutil.which("deno")
+    if found:
+        return "deno:" + found
+    found = shutil.which("node")
+    if found and _node_ok(found):
+        return "node:" + found
+    return None
+
+
+def tools_status(cfg=None):
+    cfg = load_config() if cfg is None else cfg
+    return {"ytdlp": find_ytdlp(cfg)[0] is not None, "js": find_js(cfg) is not None}
+
+
+def _stamp():
+    return os.path.join(tools_dir(), "yt-dlp.checked")
+
+
+def mark_updated():
+    try:
+        os.makedirs(tools_dir(), exist_ok=True)
+        with open(_stamp(), "w") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S"))
+    except OSError:
+        pass
+
+
+def needs_update(now=None):
+    try:
+        return (now or time.time()) - os.path.getmtime(_stamp()) > UPDATE_EVERY
+    except OSError:
+        return True
+
+
+def update_ytdlp(cmd, wait):
+    """yt-dlp updates itself in place (it checks the release's signed checksums)."""
+    mark_updated()
+    if wait:
+        try:
+            run_tool(cmd + ["-U"], 300)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        return
+    flags = 0x08000000 | 0x00000008 | 0x00000200 if IS_WINDOWS else 0
+    try:
+        subprocess.Popen(cmd + ["-U"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, close_fds=True, env=child_env(),
+                         creationflags=flags, start_new_session=not IS_WINDOWS)
+    except OSError:
+        pass
+
+
+def last_error(stderr):
+    lines = [l.strip() for l in stderr.decode("utf-8", "replace").splitlines() if l.strip()]
+    errors = [l for l in lines if l.startswith("ERROR")] or lines[-1:]
+    text = errors[-1] if errors else "yt-dlp could not read this page"
+    return re.sub(r"^ERROR:\s*", "", text)[:400]
+
+
+def resolve(ytdlp, url, js):
+    cmd = list(ytdlp) + ["--ignore-config", "--no-playlist", "--playlist-items", "1", "--no-warnings", "--no-progress",
+                         "-J", "-f", FORMAT]
+    if js:
+        cmd += ["--no-js-runtimes", "--js-runtimes", js]
+    res = run_tool(cmd + ["--", url], RESOLVE_TIMEOUT)
+    if res.returncode != 0 or not res.stdout.strip():
+        raise SiteError(last_error(res.stderr))
+    try:
+        return json.loads(res.stdout.decode("utf-8"))
+    except ValueError:
+        raise SiteError("yt-dlp gave an unreadable answer")
+
+
+def _clean(text, limit=300):
+    return re.sub(r"[\x00-\x1f\x7f]+", " ", str(text)).strip()[:limit]
+
+
+def _good_url(url):
+    if not isinstance(url, str) or not URL_RE.match(url) or len(url) > 16000:
+        return None
+    return url.split("#", 1)[0]  # VLC separates extra inputs with '#'
+
+
+def vlc_items(info):
+    """yt-dlp's answer -> (address for VLC, [VLC options for it])."""
+    if info.get("_type") in ("playlist", "multi_video"):
+        entries = [e for e in info.get("entries") or [] if isinstance(e, dict)]
+        if not entries:
+            raise SiteError("no video on this page")
+        info = entries[0]
+    formats = [f for f in info.get("requested_formats") or [] if isinstance(f, dict)]
+    video, audio = info, None
+    if len(formats) >= 2:
+        audio = next((f for f in formats if f.get("vcodec") == "none"), formats[-1])
+        video = next((f for f in formats if f is not audio), formats[0])
+    main = _good_url(video.get("url"))
+    if not main:
+        raise SiteError("yt-dlp found no address VLC can open")
+    options = []
+    if audio:
+        extra = _good_url(audio.get("url"))
+        if extra and extra != main:
+            options.append(":input-slave=" + extra)
+    headers = video.get("http_headers") or info.get("http_headers") or {}
+    if isinstance(headers, dict):
+        if headers.get("User-Agent"):
+            options.append(":http-user-agent=" + _clean(headers["User-Agent"]))
+        if headers.get("Referer") and _good_url(headers["Referer"]):
+            options.append(":http-referrer=" + _clean(headers["Referer"], 2000))
+    if info.get("title"):
+        options.append(":meta-title=" + _clean(info["title"]))
+    return main, options
+
+
+def play_site(msg, runner=launch, cfg=None):
+    cfg = load_config() if cfg is None else cfg
+    url = msg.get("url")
+    if not isinstance(url, str) or len(url) > 4096 or not re.match(r"^https?://[^\s]+$", url, re.I):
+        raise ValueError("bad address")
+    vlc = find_vlc(cfg)
+    if not vlc:
+        return {"ok": False, "noVlc": True,
+                "error": "VLC was not found. Install it from videolan.org (or set vlc_path in "
+                         + config_file() + ")."}
+    ytdlp, managed = find_ytdlp(cfg)
+    if not ytdlp:
+        ytdlp, managed = [download_tool("ytdlp")], True
+    js = None
+    host = re.match(r"^https?://([^/:?#]+)", url, re.I).group(1)
+    if JS_HOSTS.search(host):
+        js = find_js(cfg) or "deno:" + download_tool("deno")
+    try:
+        info = resolve(ytdlp, url, js)
+    except (SiteError, subprocess.TimeoutExpired):
+        if not managed:
+            raise
+        update_ytdlp(ytdlp, wait=True)  # the site may have changed: try once more, up to date
+        info = resolve(ytdlp, url, js)
+    main, options = vlc_items(info)
+    runner(list(vlc) + [main] + options)
+    if managed and needs_update():
+        update_ytdlp(ytdlp, wait=False)
+    return {"ok": True, "direct": True, "title": _clean(info.get("title") or "", 200)}
+
+
 def handle(msg, runner=launch):
     if not isinstance(msg, dict):
         return {"ok": False, "error": "bad message"}
     action = msg.get("action")
     if action == "ping":
         vlc = find_vlc()
-        return {"ok": True, "version": VERSION, "vlc": " ".join(vlc) if vlc else None}
+        return {"ok": True, "version": VERSION, "vlc": " ".join(vlc) if vlc else None,
+                "features": FEATURES, "tools": tools_status()}
     if action == "open":
         try:
             return open_playlists(msg, runner)
@@ -295,10 +640,29 @@ def handle(msg, runner=launch):
             return {"ok": False, "error": "Refused: " + str(e)}
         except OSError as e:
             return {"ok": False, "error": "Could not start VLC: " + str(e)}
+    if action == "site":
+        try:
+            return play_site(msg, runner)
+        except ValueError as e:
+            return {"ok": False, "error": "Refused: " + str(e)}
+        except SiteError as e:
+            return {"ok": False, "error": str(e)}
+        except subprocess.TimeoutExpired:
+            return {"ok": False, "error": "yt-dlp took too long to read this page"}
+        except OSError as e:
+            return {"ok": False, "error": "Could not get the video tools: " + str(e)}
     return {"ok": False, "error": "unknown action"}
 
 
 def serve():
+    if FROZEN and IS_WINDOWS:
+        # The .exe points Windows' DLL search at its own unpacked files; programs we start
+        # (VLC, yt-dlp) must not inherit that.
+        try:
+            import ctypes
+            ctypes.windll.kernel32.SetDllDirectoryW(None)
+        except (OSError, AttributeError):
+            pass
     stdin, stdout = std_streams()
     while True:
         try:

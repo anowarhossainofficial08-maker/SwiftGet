@@ -9,6 +9,7 @@ const DEFAULTS = {
   overlay: true,      // "▶ Play in VLC" button on videos
   pauseVideo: true,   // pause the browser's video once the playlist is ready
   hintShown: false,   // first-time explanation already shown
+  ytHint: "",         // YouTube tip already shown: "install" or "update" (the helper)
 };
 const MAX_PER_TAB = 40;
 const FOLDER = "Play in VLC";
@@ -33,6 +34,22 @@ const SEGMENT_EXT = new Set(["ts", "m4s", "cmfv", "cmfa", "m4f"]);
 const PIECE_HOSTS = /(^|\.)(googlevideo\.com|fbcdn\.net|cdninstagram\.com)$/i;
 // Sites VLC opens by itself from the page address (its built-in playlist scripts).
 const VLC_SITES = /(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com|vimeo\.com|dailymotion\.com|soundcloud\.com)$/i;
+// Sites whose real video address only yt-dlp (run by the helper) can work out: the page
+// splits it into pieces or scrambles it.
+const YTDLP_SITES = /(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com|vimeo\.com|dailymotion\.com|soundcloud\.com|facebook\.com|fb\.watch|instagram\.com|x\.com|twitter\.com|tiktok\.com|twitch\.tv|reddit\.com|bilibili\.com|streamable\.com)$/i;
+// Paid streaming services lock their videos with DRM (copy protection). Only the browser's
+// protected player can show them; VLC, or any other program, gets only encrypted data.
+const DRM_SITES = /(^|\.)(netflix\.com|primevideo\.com|disneyplus\.com|hotstar\.com|hulu\.com|max\.com|hbomax\.com|peacocktv\.com|paramountplus\.com|tv\.apple\.com|music\.apple\.com|open\.spotify\.com|zee5\.com|sonyliv\.com|jiocinema\.com|crunchyroll\.com|hoichoi\.tv)$/i;
+
+function isDrmSite(pageUrl) {
+  let u;
+  try { u = new URL(pageUrl); } catch (e) { return false; }
+  if (DRM_SITES.test(u.hostname)) return true;
+  return /(^|\.)amazon\.[a-z.]+$/i.test(u.hostname) && /^\/(gp\/video|[^/]+\/dp\/[^/]+\/?\?.*autoplay)/.test(u.pathname + u.search);
+}
+
+const DRM_ERROR = "This site locks its videos with DRM copy protection, so VLC cannot play them "
+  + "(no program outside the browser can). Please watch it in the browser.";
 
 function extOf(url) {
   try {
@@ -334,10 +351,10 @@ function rankedStreams(tabId) {
 }
 
 // ---------------------------------------------------------------- choosing what VLC gets
-function vlcSiteUrl(pageUrl) {
+function vlcSiteUrl(pageUrl, sites = VLC_SITES) {
   let u;
   try { u = new URL(pageUrl); } catch (e) { return null; }
-  if (!VLC_SITES.test(u.hostname)) return null;
+  if (!sites.test(u.hostname)) return null;
   // YouTube: a clean watch address works best (also for youtu.be and Shorts links).
   if (/youtu/.test(u.hostname)) {
     let id = u.searchParams.get("v");
@@ -349,14 +366,27 @@ function vlcSiteUrl(pageUrl) {
   return pageUrl;
 }
 
-// What to put in the playlist for a tab: a site VLC knows -> the page; otherwise the best
-// stream the page loaded; a page that is itself a media file -> that address.
-function pickForTab(tabId, pageUrl) {
+// The page address yt-dlp should read (YouTube: a clean watch address), or null.
+function ytdlpSiteUrl(pageUrl) {
+  return vlcSiteUrl(pageUrl, YTDLP_SITES);
+}
+
+function isYtdlpHost(pageUrl) {
+  try { return YTDLP_SITES.test(new URL(pageUrl).hostname); } catch (e) { return false; }
+}
+
+// What to play for a tab: a page that is itself a media file -> that address; a site yt-dlp
+// or VLC knows -> the page ("site"); otherwise the best stream the page loaded; with nothing
+// found, yt-dlp may still recognise the page (one of its ~1800 sites) -> "guess".
+function pickForTab(tabId, pageUrl, canSite = false) {
   if (classify(pageUrl, "")) return { url: pageUrl, referrer: "" };
-  const site = vlcSiteUrl(pageUrl);
-  if (site) return { url: site, referrer: "" };
+  const site = (canSite && ytdlpSiteUrl(pageUrl)) || vlcSiteUrl(pageUrl);
+  if (site) return { url: site, referrer: "", site: true };
   const best = rankedStreams(tabId)[0];
   if (best) return { url: best.url, kind: best.kind, text: best.text, referrer: best.referrer !== undefined ? best.referrer : pageUrl };
+  if (canSite && /^https?:/i.test(pageUrl || "") && !isYtdlpHost(pageUrl)) {
+    return { url: pageUrl, referrer: "", site: true, guess: true };
+  }
   return null;
 }
 
@@ -614,6 +644,32 @@ function helperFiles(item) {
   return { action: "open", main: "play.m3u", files };
 }
 
+function canSite(helper) {
+  return !!(helper && helper.ok && Array.isArray(helper.features) && helper.features.includes("site"));
+}
+
+function isYouTube(url) {
+  try { return /(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com)$/i.test(new URL(url).hostname); } catch (e) { return false; }
+}
+
+// The helper runs yt-dlp on the page and starts VLC with the real video (+ audio) address.
+async function playSiteWithHelper(req, helper) {
+  const tools = helper.tools || {};
+  if (!tools.ytdlp || (isYouTube(req.url) && !tools.js)) {
+    notify("First time only: the helper is getting its video tools (yt-dlp"
+      + (isYouTube(req.url) ? " and Deno, about 60 MB" : ", about 20 MB")
+      + "). VLC opens by itself when they are ready, usually within a minute or two.", "Setting up");
+  }
+  let res;
+  try {
+    res = await browser.runtime.sendNativeMessage(HOST, { action: "site", url: req.url, title: req.title || "" });
+  } catch (e) {
+    res = { ok: false, missing: true };
+  }
+  helperCache = null; // tools may have changed
+  return res || { ok: false };
+}
+
 async function openWithHelper(item) {
   try {
     return await browser.runtime.sendNativeMessage(HOST, helperFiles(item));
@@ -636,6 +692,44 @@ async function play(req) {
     } catch (e) { /* playlists not readable from here: VLC reads them itself */ }
   }
   const helper = await helperStatus();
+  if (req.site && canSite(helper)) {
+    const res = await playSiteWithHelper(req, helper);
+    if (res.ok) {
+      flashBadge(req.tabId, "▶", "#2e7d32");
+      return { ok: true, direct: true };
+    }
+    // Not readable by yt-dlp (e.g. needs a login): what the page itself loaded may still play.
+    const best = !res.noVlc && !req.guess && req.tabId >= 0 ? rankedStreams(req.tabId)[0] : null;
+    if (best && !vlcSiteUrl(req.url)) {
+      return play({ url: best.url, kind: best.kind, text: best.text, title: req.title, tabId: req.tabId,
+                    referrer: best.referrer !== undefined ? best.referrer : req.referrer });
+    }
+    if (res.noVlc || req.guess || !vlcSiteUrl(req.url)) {
+      flashBadge(req.tabId, "!", "#c62828");
+      const error = res.noVlc ? res.error : req.guess ? NO_VIDEO_ERROR
+        : "Could not read this video: " + (res.error || "the helper did not answer");
+      notify(error);
+      return { ok: false, error };
+    }
+    // VLC knows this site itself: let it try with its own reader.
+    notify("yt-dlp could not read this video (" + (res.error || "no answer") + "). Trying VLC's own way.");
+  } else if (req.site && isYouTube(req.url)) {
+    const s = await settings();
+    const tip = helper.ok ? "update" : "install";
+    if (s.ytHint !== tip) {
+      await browser.storage.local.set({ ytHint: tip });
+      notify(helper.ok
+        ? "For YouTube, update the Play in VLC helper (download it again from the add-on popup and double-click it). "
+          + "VLC's own YouTube support often stops working."
+        : "YouTube plays reliably only with the Play in VLC helper (see the add-on popup). "
+          + "Without it, VLC's own YouTube support is used, which often stops working.", "Tip for YouTube");
+    }
+  }
+  if (req.guess) {
+    flashBadge(req.tabId, "?", "#8a4b00");
+    notify(NO_VIDEO_ERROR);
+    return { ok: false, error: NO_VIDEO_ERROR };
+  }
   if (helper.ok) {
     const res = await openWithHelper(req);
     if (res && res.ok) {
@@ -669,6 +763,9 @@ async function tabInfo(tabId) {
   try { return await browser.tabs.get(tabId); } catch (e) { return null; }
 }
 
+const NO_VIDEO_ERROR = "No video found yet. Play the video for a few seconds and try again. "
+  + "If it still fails, reload the page (F5), play the video, then try again.";
+
 async function playTab(tabId, pageUrl, title) {
   if (!pageUrl || title == null) {
     const tab = await tabInfo(tabId);
@@ -676,14 +773,17 @@ async function playTab(tabId, pageUrl, title) {
     pageUrl = pageUrl || tab.url;
     title = title == null ? tab.title : title;
   }
-  await scanTab(tabId);
-  const pick = pickForTab(tabId, pageUrl);
+  if (isDrmSite(pageUrl)) {
+    flashBadge(tabId, "✕", "#c62828");
+    notify(DRM_ERROR, "Protected video");
+    return { ok: false, error: DRM_ERROR, drm: true };
+  }
+  const [helper] = await Promise.all([helperStatus(), scanTab(tabId)]);
+  const pick = pickForTab(tabId, pageUrl, canSite(helper));
   if (!pick) {
     flashBadge(tabId, "?", "#8a4b00");
-    const error = "No video found yet. Play the video for a few seconds and try again. "
-      + "If it still fails, reload the page (F5), play the video, then try again.";
-    notify(error);
-    return { ok: false, error };
+    notify(NO_VIDEO_ERROR);
+    return { ok: false, error: NO_VIDEO_ERROR };
   }
   return play({ ...pick, title, tabId });
 }
@@ -691,7 +791,7 @@ async function playTab(tabId, pageUrl, title) {
 // A <video>/<audio> element: a real file address is used as is; blob:/MediaSource players
 // fall back to what the tab loaded.
 function playElement(tabId, src, pageUrl, title) {
-  if (src && /^https?:/i.test(src)) return play({ url: src, referrer: pageUrl, title, tabId });
+  if (src && /^https?:/i.test(src) && !isDrmSite(pageUrl)) return play({ url: src, referrer: pageUrl, title, tabId });
   return playTab(tabId, pageUrl, title);
 }
 
@@ -754,7 +854,9 @@ async function streamReport(tabId) {
   const tab = await tabInfo(tabId);
   const h = await helperStatus(true);
   const out = [`Play in VLC ${browser.runtime.getManifest().version} – stream details`,
-    `helper: ${h.ok ? `${h.version}, VLC ${h.vlc ? "found" : "NOT found"}` : "not installed"}`,
+    `helper: ${h.ok ? `${h.version}, VLC ${h.vlc ? "found" : "NOT found"}`
+      + (canSite(h) ? `, yt-dlp ${h.tools && h.tools.ytdlp ? "ready" : "not yet"}` : ", no site support") : "not installed"}`,
+    ...(tab && isDrmSite(tab.url) ? ["site: DRM-protected service"] : []),
     `page: ${tab ? shortRef(tab.url) : "?"}`];
   try {
     const frames = await browser.tabs.executeScript(tabId, { allFrames: true, code: DURATION_CODE });
@@ -816,10 +918,11 @@ browser.contextMenus.onClicked.addListener((info, tab) => {
     case "vlc-media":
       playElement(tabId, info.srcUrl, info.frameUrl || info.pageUrl, title);
       break;
-    case "vlc-link":
-      play({ url: vlcSiteUrl(info.linkUrl) || info.linkUrl, referrer: info.pageUrl,
-             title: info.linkText || title, tabId });
+    case "vlc-link": {
+      const site = ytdlpSiteUrl(info.linkUrl);
+      play({ url: site || info.linkUrl, site: !!site, referrer: info.pageUrl, title: info.linkText || title, tabId });
       break;
+    }
     case "vlc-page":
     case "vlc-tab":
       playTab(tabId, tab && tab.url, title);
@@ -837,8 +940,8 @@ browser.runtime.onMessage.addListener((msg, sender) => {
   if (!msg || typeof msg !== "object") return undefined;
   const senderTab = sender.tab ? sender.tab.id : -1;
   switch (msg.type) {
-    case "settings":
-      return settings();
+    case "settings": // content.js: no button on videos VLC can never play
+      return settings().then((s) => ({ ...s, drm: isDrmSite((sender.tab && sender.tab.url) || sender.url) }));
     case "streams":
       return scanTab(msg.tabId).then(() => rankedStreams(msg.tabId));
     case "playElement": // the button on a video

@@ -98,7 +98,7 @@
     const video = current;
     busy = true;
     btn.disabled = true;
-    setState("Preparing…");
+    setState("Opening…");
     const src = video.currentSrc || video.src || "";
     const res = await send({ type: "playElement", src, pageUrl: location.href, title: document.title });
     busy = false;
@@ -107,7 +107,8 @@
       setState(res.direct ? "Playing in VLC" : "Open it from Downloads ↓", "ok");
       if ((await settings()).pauseVideo) { try { video.pause(); } catch (e) { /* ignore */ } }
     } else {
-      setState(res && res.error && res.error.startsWith("No video") ? "Start the video first" : "Could not open", "err");
+      setState(res && res.drm ? "Protected (DRM)"
+        : res && res.error && res.error.startsWith("No video") ? "Start the video first" : "Could not open", "err");
     }
     scheduleHide(4000);
   }
@@ -132,7 +133,8 @@
     if (host && e.composedPath().includes(host)) return;
     const v = videoAt(e.clientX, e.clientY);
     if (v) {
-      if (!(await settings()).overlay) return;
+      const s = await settings();
+      if (!s.overlay || s.drm) return;
       show(v);
       scheduleHide(3500);
     } else if (current) {

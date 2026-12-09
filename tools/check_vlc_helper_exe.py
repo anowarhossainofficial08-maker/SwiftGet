@@ -5,10 +5,16 @@
 Does what a user and Firefox would do: install it (as a double-click would, but quietly),
 start the installed copy the way Firefox does and talk to it, let it "start VLC" (a stand-in
 that records what it was given), then uninstall.
+
+The "site" part is real: the helper downloads yt-dlp (and Deno) from their GitHub releases
+and reads a small local page with yt-dlp. A real YouTube video is tried too, but only warned
+about when it fails: YouTube often refuses data-centre computers such as GitHub's.
 """
 
+import http.server
 import json
 import os
+import threading
 import struct
 import subprocess
 import sys
@@ -32,7 +38,7 @@ def talk(program, manifest_path, *messages):
     for m in messages:
         body = json.dumps(m).encode()
         data += struct.pack("=I", len(body)) + body
-    res = subprocess.run([program, manifest_path, EXT_ID], input=data, capture_output=True, timeout=120)
+    res = subprocess.run([program, manifest_path, EXT_ID], input=data, capture_output=True, timeout=600)
     out, replies = res.stdout, []
     while len(out) >= 4:
         (n,) = struct.unpack("=I", out[:4])
@@ -53,16 +59,29 @@ def main(exe):
     assert manifest["allowed_extensions"] == [EXT_ID], manifest
     assert program.lower().endswith("playinvlc-helper.exe") and os.path.isfile(program), program
 
-    # A stand-in for VLC that writes down the file it was asked to play.
-    record = os.path.join(folder, "vlc-args.txt")
-    fake = os.path.join(folder, "fake-vlc.bat")
-    with open(fake, "w", newline="\r\n") as f:
-        f.write(f'@echo off\n> "{record}" echo %~1\n')
+    # A stand-in for VLC that writes down what it was asked to play.
+    record = os.path.join(folder, "vlc-args.json")
+    fake = os.path.join(folder, "fake_vlc.py")
+    with open(fake, "w", encoding="utf-8") as f:
+        f.write(f"import json, sys\njson.dump(sys.argv[1:], open({record!r}, 'w'))\n")
     with open(os.path.join(folder, "play_in_vlc_config.json"), "w", encoding="utf-8") as f:
-        json.dump({"vlc_path": fake}, f)
+        json.dump({"vlc_path": [sys.executable, fake]}, f)
+
+    def played():
+        for _ in range(100):
+            if os.path.isfile(record):
+                time.sleep(0.3)
+                with open(record, encoding="utf-8") as f:
+                    args = json.load(f)
+                os.remove(record)
+                print("VLC stand-in was given:", args)
+                return args
+            time.sleep(0.2)
+        sys.exit("VLC was not started")
 
     ping, = talk(program, manifest_path, {"action": "ping"})
-    assert ping["ok"] and ping["vlc"] == fake, ping
+    assert ping["ok"] and ping["vlc"] == f"{sys.executable} {fake}", ping
+    assert "site" in ping["features"], ping
 
     m3u = "#EXTM3U\r\n#EXTINF:-1,Test\r\nstream.m3u8\r\n"
     hls = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nhttps://cdn.example/v.m3u8\n"
@@ -72,15 +91,12 @@ def main(exe):
                            {"action": "open", "main": "x.m3u", "files": [{"name": "..\\x.m3u", "text": m3u}]})
     assert opened["ok"] and opened["direct"], opened
     assert not refused["ok"], refused
-    for _ in range(50):
-        if os.path.isfile(record):
-            break
-        time.sleep(0.2)
-    played = open(record, encoding="utf-8", errors="replace").read().strip()
-    print("VLC stand-in was given:", played)
-    assert played.endswith("play.m3u") and os.path.isfile(played), played
-    with open(played, encoding="utf-8", newline="") as f:
+    (playlist,) = played()
+    assert playlist.endswith("play.m3u") and os.path.isfile(playlist), playlist
+    with open(playlist, encoding="utf-8", newline="") as f:
         assert f.read() == m3u
+
+    check_sites(program, manifest_path, folder, played, need_deno=not ping["tools"]["js"])
 
     run(exe, "--uninstall", "--quiet")
     try:
@@ -89,6 +105,58 @@ def main(exe):
     except OSError:
         pass
     print("PlayInVLC-Helper.exe: all checks passed")
+
+
+def check_sites(program, manifest_path, folder, played, need_deno):
+    # A small web page with a video on it, served from this computer.
+    web = os.path.join(folder, "web")
+    os.makedirs(web, exist_ok=True)
+    with open(os.path.join(web, "page.html"), "w", encoding="utf-8") as f:
+        f.write("<html><head><title>Local clip</title></head><body>"
+                '<video controls src="clip.mp4"></video></body></html>')
+    with open(os.path.join(web, "clip.mp4"), "wb") as f:
+        f.write(b"\0" * 1000)
+
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def __init__(self, *a, **k):
+            super().__init__(*a, directory=web, **k)
+
+        def log_message(self, *a):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Quiet)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_address[1]}/"
+
+    started = time.time()
+    (res,) = talk(program, manifest_path, {"action": "site", "url": base + "page.html"})
+    print(f"site (first time, with download): {time.time() - started:.0f} s")
+    assert res["ok"] and res["direct"], res
+    args = played()
+    assert args[0] == base + "clip.mp4", args
+    assert ":meta-title=Local clip" in args, args
+    tools = os.path.join(folder, "tools")
+    assert os.path.isfile(os.path.join(tools, "yt-dlp.exe")), os.listdir(tools)
+
+    (bad,) = talk(program, manifest_path, {"action": "site", "url": "file:///C:/Windows/win.ini"})
+    assert not bad["ok"], bad
+    server.shutdown()
+
+    # YouTube: Deno must arrive (unless Node.js 22+ is already there); the video itself may
+    # be refused to GitHub's computers.
+    started = time.time()
+    (yt,) = talk(program, manifest_path, {"action": "site", "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw"})
+    print(f"YouTube: {time.time() - started:.0f} s")
+    if need_deno:
+        assert os.path.isfile(os.path.join(tools, "deno.exe")), (yt, os.listdir(tools))
+    if yt["ok"]:
+        args = played()
+        assert args[0].startswith("https://") and "googlevideo.com" in args[0], args
+        print("YouTube played: video", "+ separate audio" if any(a.startswith(":input-slave=") for a in args) else "")
+    else:
+        print("::warning::YouTube was not readable from this GitHub computer: " + yt.get("error", ""))
+    (ping,) = talk(program, manifest_path, {"action": "ping"})
+    assert ping["tools"] == {"ytdlp": True, "js": True}, ping
 
 
 if __name__ == "__main__":

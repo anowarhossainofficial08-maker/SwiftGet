@@ -94,9 +94,13 @@ function link(text, href) {
 async function showMode() {
   const el = document.getElementById("mode");
   const h = await browser.runtime.sendMessage({ type: "helperStatus" });
-  if (h && h.ok && h.vlc) {
+  if (h && h.ok && h.vlc && Array.isArray(h.features) && h.features.includes("site")) {
     el.className = "status on";
-    el.textContent = "Direct play is on: ▶ opens VLC right away.";
+    el.textContent = "Direct play is on: ▶ opens VLC right away (YouTube too).";
+  } else if (h && h.ok && h.vlc) {
+    el.className = "status on";
+    el.replaceChildren("Direct play is on. For YouTube, get the ",
+      link("new helper", h.downloadUrl || "#"), " and double-click it once.");
   } else if (h && h.ok) {
     el.className = "status off";
     el.replaceChildren("VLC was not found on this computer. Install ",
