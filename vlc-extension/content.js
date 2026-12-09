@@ -98,20 +98,18 @@
     const video = current;
     busy = true;
     btn.disabled = true;
-    setState("Opening VLC…");
+    setState("Preparing…");
     const src = video.currentSrc || video.src || "";
     const res = await send({ type: "playElement", src, pageUrl: location.href, title: document.title });
     busy = false;
     btn.disabled = false;
     if (res && res.ok) {
-      setState("Playing in VLC", "ok");
+      setState("Open it from Downloads ↓", "ok");
       if ((await settings()).pauseVideo) { try { video.pause(); } catch (e) { /* ignore */ } }
-    } else if (res && res.missing) {
-      setState("Helper not installed", "err");
     } else {
-      setState("Could not open", "err");
+      setState(res && res.error && res.error.startsWith("No video") ? "Start the video first" : "Could not open", "err");
     }
-    scheduleHide(2500);
+    scheduleHide(4000);
   }
 
   // Videos are often covered by player controls, so look by position rather than event target.

@@ -1,18 +1,18 @@
-// "Play in VLC" for Firefox.
-// A browser extension cannot start programs by itself, so it talks to a small helper
-// (native-host/play_in_vlc_host.py) through Firefox native messaging. The helper finds
-// VLC, optionally asks yt-dlp for the real stream address of a page (YouTube, Facebook, …)
-// and starts VLC with it.
+// "Play in VLC" for Firefox - no extra software besides VLC itself.
+//
+// Firefox does not let an add-on start other programs. What it can do is save a file, and
+// VLC is the program that opens playlist files (.m3u) once it is installed. So "Play in VLC"
+// saves a tiny playlist with the video's address (plus the referrer / user agent the site
+// expects) and the user opens it from Firefox's downloads list. Old playlists are cleaned up.
 
-const HOST = "play_in_vlc";
 const DEFAULTS = {
   overlay: true,      // "▶ Play in VLC" button on videos
-  useYtdlp: true,     // let the helper resolve pages with yt-dlp
-  maxHeight: 1080,    // quality limit for yt-dlp (0 = best)
-  pauseVideo: true,   // pause the browser's video once VLC starts
-  m3uFallback: true,  // no helper installed -> download a .m3u playlist instead
+  pauseVideo: true,   // pause the browser's video once the playlist is ready
+  hintShown: false,   // first-time explanation already shown
 };
 const MAX_PER_TAB = 40;
+const FOLDER = "Play in VLC";
+const KEEP_MINUTES = 30; // playlists older than this are deleted
 
 async function settings() {
   return browser.storage.local.get(DEFAULTS);
@@ -20,8 +20,8 @@ async function settings() {
 
 // ---------------------------------------------------------------- stream detection
 // Media requests seen in each tab, so pages whose <video> uses blob: (HLS/DASH players)
-// can still be played: the manifest (.m3u8 / .mpd) is picked up here.
-const found = new Map(); // tabId -> [{url, kind, size, type, time}]
+// can still be played: the manifest (.m3u8 / .mpd) or file is picked up here.
+const found = new Map();   // tabId -> [{url, kind, size, type, time}]
 const tabPage = new Map(); // tabId -> page URL (without #hash) the list belongs to
 
 const EXT_KIND = {
@@ -29,14 +29,15 @@ const EXT_KIND = {
   mp4: "MP4", m4v: "MP4", webm: "WebM", mkv: "MKV", mov: "MOV", avi: "AVI", flv: "FLV", ogv: "OGG",
   mp3: "MP3", m4a: "M4A", aac: "AAC", ogg: "OGG", oga: "OGG", opus: "Opus", flac: "FLAC", wav: "WAV",
 };
-const SEGMENT_EXT = new Set(["ts", "m4s", "cmfv", "cmfa", "m4f", "m4v_seg"]);
-// Hosts whose media requests are only small pieces of a stream: use the page with yt-dlp instead.
+const SEGMENT_EXT = new Set(["ts", "m4s", "cmfv", "cmfa", "m4f"]);
+// Hosts whose media requests are only small pieces of a stream.
 const PIECE_HOSTS = /(^|\.)(googlevideo\.com|fbcdn\.net|cdninstagram\.com)$/i;
+// Sites VLC opens by itself from the page address (its built-in playlist scripts).
+const VLC_SITES = /(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com|vimeo\.com|dailymotion\.com|soundcloud\.com)$/i;
 
 function extOf(url) {
   try {
-    const path = new URL(url).pathname;
-    const m = /\.([a-z0-9]{2,5})$/i.exec(path);
+    const m = /\.([a-z0-9]{2,5})$/i.exec(new URL(url).pathname);
     return m ? m[1].toLowerCase() : "";
   } catch (e) {
     return "";
@@ -112,9 +113,8 @@ browser.tabs.onUpdated.addListener((tabId, info) => {
   const key = pageKey(info.url);
   if (tabPage.get(tabId) !== key) {
     tabPage.set(tabId, key);
-    // A real navigation starts a fresh list; keep what the new page itself loaded so far.
-    const list = (found.get(tabId) || []).filter((x) => Date.now() - x.time < 1500);
-    found.set(tabId, list);
+    // A new page starts a fresh list; keep what it loaded in the last moment.
+    found.set(tabId, (found.get(tabId) || []).filter((x) => Date.now() - x.time < 1500));
     updateBadge(tabId);
   }
 });
@@ -131,7 +131,34 @@ function rankedStreams(tabId) {
   return list.sort((a, b) => score(b) - score(a) || (b.size || 0) - (a.size || 0));
 }
 
-// ---------------------------------------------------------------- talking to VLC
+// ---------------------------------------------------------------- choosing what VLC gets
+function vlcSiteUrl(pageUrl) {
+  let u;
+  try { u = new URL(pageUrl); } catch (e) { return null; }
+  if (!VLC_SITES.test(u.hostname)) return null;
+  // YouTube: a clean watch address works best (also for youtu.be and Shorts links).
+  if (/youtu/.test(u.hostname)) {
+    let id = u.searchParams.get("v");
+    const m = /^\/(?:shorts|embed|live|v)\/([\w-]{6,})/.exec(u.pathname);
+    if (!id && m) id = m[1];
+    if (!id && /youtu\.be$/.test(u.hostname)) id = u.pathname.slice(1).split("/")[0];
+    return id ? `https://www.youtube.com/watch?v=${encodeURIComponent(id)}` : null;
+  }
+  return pageUrl;
+}
+
+// What to put in the playlist for a tab: a site VLC knows -> the page; otherwise the best
+// stream the page loaded; a page that is itself a media file -> that address.
+function pickForTab(tabId, pageUrl) {
+  if (classify(pageUrl, "")) return { url: pageUrl, referrer: "" };
+  const site = vlcSiteUrl(pageUrl);
+  if (site) return { url: site, referrer: "" };
+  const best = rankedStreams(tabId)[0];
+  if (best) return { url: best.url, referrer: pageUrl };
+  return null;
+}
+
+// ---------------------------------------------------------------- the playlist file
 function notify(message, title = "Play in VLC") {
   browser.notifications.create({
     type: "basic",
@@ -148,104 +175,104 @@ function flashBadge(tabId, text, color) {
   setTimeout(() => updateBadge(tabId), 3000);
 }
 
-async function askHost(message) {
-  try {
-    return await browser.runtime.sendNativeMessage(HOST, message);
-  } catch (e) {
-    // "No such native application" / "Attempt to postMessage on disconnected port"
-    return { ok: false, missing: true, error: String((e && e.message) || e) };
-  }
+function oneLine(text) {
+  return String(text || "").replace(/[\r\n]+/g, " ").trim();
 }
 
 function safeName(text) {
-  const name = (text || "video").replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim();
+  const name = oneLine(text).replace(/[\\/:*?"<>|\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ")
+    .replace(/^[.\s]+|[.\s]+$/g, "");
   return (name || "video").slice(0, 80);
 }
 
-// Without the helper: save a tiny .m3u playlist. Opening it (from the downloads panel)
-// starts VLC if VLC is the program for .m3u files.
-async function savePlaylist({ url, referrer, title }) {
-  const lines = ["#EXTM3U"];
-  if (referrer) lines.push(`#EXTVLCOPT:http-referrer=${referrer}`);
+function playlistText({ url, referrer, title }) {
+  const lines = ["#EXTM3U", `#EXTINF:-1,${oneLine(title) || url}`];
+  if (referrer) lines.push(`#EXTVLCOPT:http-referrer=${oneLine(referrer)}`);
   lines.push(`#EXTVLCOPT:http-user-agent=${navigator.userAgent}`);
-  lines.push(`#EXTINF:-1,${(title || "").replace(/[\r\n]+/g, " ")}`);
-  lines.push(url);
-  const blob = new Blob([lines.join("\n") + "\n"], { type: "audio/x-mpegurl" });
+  lines.push(oneLine(url));
+  return lines.join("\r\n") + "\r\n";
+}
+
+// Remember our playlists so they can be deleted once VLC has read them.
+async function cleanup() {
+  const { saved = [] } = await browser.storage.local.get({ saved: [] });
+  const cutoff = Date.now() - KEEP_MINUTES * 60000;
+  const keep = [];
+  for (const item of saved) {
+    if (item.time > cutoff) { keep.push(item); continue; }
+    try { await browser.downloads.removeFile(item.id); } catch (e) { /* already gone */ }
+    try { await browser.downloads.erase({ id: item.id }); } catch (e) { /* ignore */ }
+  }
+  await browser.storage.local.set({ saved: keep });
+  return keep;
+}
+
+async function savePlaylist(item) {
+  const blob = new Blob([playlistText(item)], { type: "audio/x-mpegurl" });
   const href = URL.createObjectURL(blob);
   try {
-    await browser.downloads.download({ url: href, filename: safeName(title) + ".m3u", saveAs: false, conflictAction: "uniquify" });
+    const id = await browser.downloads.download({
+      url: href,
+      filename: `${FOLDER}/${safeName(item.title)}.m3u`,
+      saveAs: false,
+      conflictAction: "uniquify",
+    });
+    const saved = await cleanup();
+    saved.push({ id, time: Date.now() });
+    await browser.storage.local.set({ saved });
+    return id;
   } finally {
     setTimeout(() => URL.revokeObjectURL(href), 60000);
   }
 }
 
-/**
- * Ask the helper to play something.
- * req: { url, fallbacks?: [url], referrer?, title?, resolve?: bool, tabId? }
- */
+/** req: { url, referrer?, title?, tabId? } -> { ok, id?, error? } */
 async function play(req) {
-  const s = await settings();
-  const message = {
-    action: "play",
-    url: req.url,
-    fallbacks: (req.fallbacks || []).filter((u) => u && u !== req.url).slice(0, 5),
-    referrer: req.referrer || "",
-    userAgent: navigator.userAgent,
-    title: req.title || "",
-    resolve: s.useYtdlp && req.resolve !== false,
-    maxHeight: Number(s.maxHeight) || 0,
-  };
-  const res = (await askHost(message)) || { ok: false, error: "No answer from the helper" };
-  if (res.ok) {
+  if (!req.url || !/^(https?|rtmps?|rtsp|mms):\/\//i.test(req.url)) {
+    flashBadge(req.tabId, "!", "#c62828");
+    return { ok: false, error: "This address cannot be played in VLC." };
+  }
+  try {
+    const id = await savePlaylist(req);
     flashBadge(req.tabId, "▶", "#2e7d32");
-    if (res.warning) notify(res.warning);
-    return res;
-  }
-  flashBadge(req.tabId, "!", "#c62828");
-  if (res.missing) {
-    if (s.m3uFallback) {
-      // A detected stream is a better bet than a web page address.
-      const fallbackUrl = message.fallbacks[0] || req.url;
-      await savePlaylist({ url: fallbackUrl, referrer: message.referrer, title: req.title }).catch(() => {});
-      notify("The VLC helper is not installed, so a .m3u playlist was saved instead. Open it from the downloads list, "
-        + "or install the helper (see the add-on popup) to play with one click.");
-    } else {
-      notify("The VLC helper is not installed. Open the add-on popup for the steps.");
+    const s = await settings();
+    if (!s.hintShown) {
+      await browser.storage.local.set({ hintShown: true });
+      notify("Open the saved file from Firefox's downloads list (the ↓ arrow) and it plays in VLC. "
+        + "VLC must be installed (videolan.org).", "Ready to play in VLC");
     }
-  } else {
-    notify(res.error || "VLC could not be started.");
+    return { ok: true, id };
+  } catch (e) {
+    flashBadge(req.tabId, "!", "#c62828");
+    return { ok: false, error: String((e && e.message) || e) };
   }
-  return res;
 }
 
-async function tabTitle(tabId) {
-  try { return (await browser.tabs.get(tabId)).title || ""; } catch (e) { return ""; }
+async function tabInfo(tabId) {
+  try { return await browser.tabs.get(tabId); } catch (e) { return null; }
 }
 
-// Play what a tab is showing: the page itself (yt-dlp knows most video sites),
-// with the detected streams as fallbacks when yt-dlp does not know the site.
 async function playTab(tabId, pageUrl, title) {
-  if (!pageUrl) {
-    try { pageUrl = (await browser.tabs.get(tabId)).url; } catch (e) { return { ok: false }; }
+  if (!pageUrl || title == null) {
+    const tab = await tabInfo(tabId);
+    if (!tab) return { ok: false, error: "Tab not found" };
+    pageUrl = pageUrl || tab.url;
+    title = title == null ? tab.title : title;
   }
-  const streams = rankedStreams(tabId).map((x) => x.url);
-  const direct = classify(pageUrl, "");
-  return play({
-    url: pageUrl,
-    fallbacks: streams,
-    referrer: direct ? "" : pageUrl,
-    title: title || await tabTitle(tabId),
-    resolve: !direct,
-    tabId,
-  });
+  const pick = pickForTab(tabId, pageUrl);
+  if (!pick) {
+    flashBadge(tabId, "?", "#8a4b00");
+    const error = "No video found on this page yet. Start the video in the page first, then try again.";
+    notify(error);
+    return { ok: false, error };
+  }
+  return play({ ...pick, title, tabId });
 }
 
-// A <video>/<audio> element: a real file address is played as is; blob:/MediaSource
-// players fall back to the page.
-async function playElement(tabId, src, pageUrl, title) {
-  if (src && /^https?:/i.test(src)) {
-    return play({ url: src, fallbacks: [], referrer: pageUrl, title, resolve: false, tabId });
-  }
+// A <video>/<audio> element: a real file address is used as is; blob:/MediaSource players
+// fall back to what the tab loaded.
+function playElement(tabId, src, pageUrl, title) {
+  if (src && /^https?:/i.test(src)) return play({ url: src, referrer: pageUrl, title, tabId });
   return playTab(tabId, pageUrl, title);
 }
 
@@ -261,18 +288,16 @@ setupMenus();
 
 browser.contextMenus.onClicked.addListener((info, tab) => {
   const tabId = tab ? tab.id : -1;
-  const pageUrl = info.frameUrl || info.pageUrl || (tab && tab.url);
   const title = tab ? tab.title : "";
   switch (info.menuItemId) {
     case "vlc-media":
-      playElement(tabId, info.srcUrl, pageUrl, title);
+      playElement(tabId, info.srcUrl, info.frameUrl || info.pageUrl, title);
       break;
     case "vlc-link":
-      play({ url: info.linkUrl, referrer: info.pageUrl, title: info.linkText || "", resolve: !classify(info.linkUrl, ""), tabId });
+      play({ url: vlcSiteUrl(info.linkUrl) || info.linkUrl, referrer: info.pageUrl,
+             title: info.linkText || title, tabId });
       break;
     case "vlc-page":
-      playTab(tabId, pageUrl, title);
-      break;
     case "vlc-tab":
       playTab(tabId, tab && tab.url, title);
       break;
@@ -291,17 +316,17 @@ browser.runtime.onMessage.addListener((msg, sender) => {
   switch (msg.type) {
     case "settings":
       return settings();
-    case "status":
-      return askHost({ action: "ping" });
     case "streams":
       return Promise.resolve(rankedStreams(msg.tabId));
-    case "playElement": // from the button on a video
+    case "playElement": // the button on a video
       return playElement(senderTab, msg.src, msg.pageUrl, msg.title);
-    case "playTab": // from the popup
+    case "playTab": // popup
       return playTab(msg.tabId, null, null);
     case "playUrl": // a detected stream, from the popup
-      return play({ url: msg.url, referrer: msg.referrer, title: msg.title, resolve: false, tabId: msg.tabId });
+      return play({ url: msg.url, referrer: msg.referrer, title: msg.title, tabId: msg.tabId });
     default:
       return undefined;
   }
 });
+
+browser.runtime.onStartup.addListener(() => { cleanup().catch(() => {}); });

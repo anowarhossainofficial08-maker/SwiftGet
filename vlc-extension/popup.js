@@ -1,5 +1,5 @@
-const DEFAULTS = { overlay: true, useYtdlp: true, maxHeight: 1080, pauseVideo: true, m3uFallback: true };
-const statusEl = document.getElementById("status");
+const DEFAULTS = { overlay: true, pauseVideo: true };
+const errorEl = document.getElementById("error");
 const streamsEl = document.getElementById("streams");
 let tab = null;
 
@@ -17,30 +17,6 @@ function shortUrl(url) {
     return u.hostname + decodeURIComponent(u.pathname);
   } catch (e) {
     return url;
-  }
-}
-
-async function showStatus() {
-  const res = await browser.runtime.sendMessage({ type: "status" });
-  if (res && res.ok && res.vlc) {
-    statusEl.className = "status on";
-    statusEl.textContent = "Ready: VLC found" + (res.ytdlp ? " · yt-dlp found" : " · yt-dlp not found (YouTube etc. may not play)");
-    if (!res.ytdlp) statusEl.className = "status warn";
-  } else if (res && res.ok) {
-    statusEl.className = "status off";
-    statusEl.textContent = "The helper works, but VLC was not found. Install VLC from videolan.org, "
-      + "or set \"vlc_path\" in the helper's settings file: " + (res.configFile || "");
-  } else {
-    statusEl.className = "status off";
-    statusEl.replaceChildren(
-      "The VLC helper is not installed. Unzip ",
-      Object.assign(document.createElement("code"), { textContent: "PlayInVLC-helper.zip" }),
-      ", run ",
-      Object.assign(document.createElement("code"), { textContent: "install_windows.bat" }),
-      " (Windows) or ",
-      Object.assign(document.createElement("code"), { textContent: "install.sh" }),
-      " (Linux/macOS), then restart Firefox.",
-    );
   }
 }
 
@@ -63,7 +39,7 @@ async function showStreams() {
         type: "playUrl", url: s.url, referrer: tab.url, title: tab.title, tabId: tab.id,
       });
       btn.textContent = res && res.ok ? "✓" : "✗";
-      if (res && res.ok) setTimeout(() => window.close(), 600);
+      if (res && res.ok) setTimeout(() => window.close(), 900);
     });
     row.append(kind, url, btn);
     return row;
@@ -77,24 +53,26 @@ async function setupSettings() {
     if (el.type === "checkbox") {
       el.checked = !!s[key];
       el.addEventListener("change", () => browser.storage.local.set({ [key]: el.checked }));
-    } else {
-      el.value = String(s[key]);
-      el.addEventListener("change", () => browser.storage.local.set({ [key]: Number(el.value) }));
     }
   }
 }
 
 document.getElementById("play").addEventListener("click", async (e) => {
   const btn = e.currentTarget;
-  btn.textContent = "Opening VLC…";
+  btn.textContent = "Preparing…";
   const res = await browser.runtime.sendMessage({ type: "playTab", tabId: tab.id });
-  btn.textContent = res && res.ok ? "✓ Playing in VLC" : "✗ " + ((res && res.error) || "Could not open VLC");
-  if (res && res.ok) setTimeout(() => window.close(), 800);
+  if (res && res.ok) {
+    btn.textContent = "✓ Now open it from Downloads ↓";
+    setTimeout(() => window.close(), 1500);
+  } else {
+    btn.textContent = "▶ Play this page in VLC";
+    errorEl.textContent = (res && res.error) || "Could not prepare the video.";
+    errorEl.hidden = false;
+  }
 });
 
 (async () => {
   [tab] = await browser.tabs.query({ active: true, currentWindow: true });
   setupSettings();
   showStreams();
-  showStatus();
 })();

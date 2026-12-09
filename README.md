@@ -128,51 +128,35 @@ sign ছাড়াই স্থায়ী install করা যায়। 
 
 ## Play in VLC (Firefox add-on)
 
-যেকোনো website-এর ভিডিও এক click-এ **VLC media player**-এ চালানোর জন্য আলাদা একটা Firefox add-on। SwiftGet ছাড়াও
-এটা একা চলে।
+যেকোনো website-এর ভিডিও **VLC media player**-এ চালানোর জন্য আলাদা একটা Firefox add-on। শুধু **একটা ফাইল**
+(`PlayInVLC-firefox.xpi`), আর কিছু install করতে হয় না। কম্পিউটারে শুধু [VLC](https://www.videolan.org/vlc/) থাকলেই হবে।
 
-**যা যা পারে**
-- ভিডিওর উপর mouse নিলে বাঁদিকে উপরে **▶ Play in VLC** বাটন আসে। ক্লিক করলে ভিডিও VLC-তে খোলে আর browser-এর ভিডিও pause হয়।
+**ব্যবহার**
+1. ভিডিওর উপর mouse নিলে বাঁদিকে উপরে **▶ Play in VLC** বাটন আসে, সেটা চাপুন।
+2. Firefox-এর downloads (toolbar-এর ↓ তীর) তালিকায় ছোট একটা ফাইল আসে। সেটায় click করলেই ভিডিও VLC-তে চলে।
+
+আরও যা আছে:
 - Right-click মেনু: ভিডিও/অডিওতে **Play this video in VLC**, link-এ **Play link in VLC**, পেজে **Play this page in VLC**,
-  আর tab-এ **Play in VLC**।
-- Shortcut: **Alt+Shift+V** চাপলে চলতি পেজের ভিডিও VLC-তে খোলে।
-- Toolbar-এর বাটন: পেজে যে ভিডিও/stream (HLS `.m3u8`, DASH `.mpd`, MP4, WebM, MP3 …) পাওয়া গেছে তার তালিকা দেখায়,
-  যেকোনোটা বেছে ▶ Play চাপতে পারবেন। বাটনের উপরের সংখ্যাটা বলে কয়টা পাওয়া গেছে।
-- YouTube, Facebook, Vimeo ইত্যাদি সাইটে [yt-dlp](https://github.com/yt-dlp/yt-dlp) থাকলে আসল ভিডিওর address বের করে
-  VLC-কে দেয় (quality: Best / 2160p / 1080p / 720p / 480p)। SwiftGet install করা থাকলে তার নামানো yt-dlp-ই ব্যবহার হয়।
-- Referrer আর User-Agent সাথে যায়, তাই যেসব সাইট এগুলো চায় সেখানেও কাজ করে।
+  tab-এ **Play in VLC**। Shortcut: **Alt+Shift+V**।
+- Toolbar-এর কমলা ▶ বাটন পেজে পাওয়া ভিডিও/stream-এর (HLS `.m3u8`, DASH `.mpd`, MP4, WebM, MP3 …) তালিকা দেখায়।
+  বাটনের উপরের সংখ্যাটা বলে কয়টা পাওয়া গেছে।
+- YouTube (Shorts সহ), Vimeo, Dailymotion, SoundCloud-এর পেজ VLC নিজেই খোলে।
+- সাইট যে Referrer আর User-Agent চায় সেগুলোও ফাইলে লেখা থাকে, VLC সেগুলো পাঠায়।
+- `Downloads/Play in VLC/` folder-এর পুরোনো ফাইল ৩০ মিনিট পর নিজে থেকে মুছে যায়।
 
-**কেন একটা helper লাগে:** Firefox-এর নিয়মে কোনো add-on নিজে থেকে কম্পিউটারের program (VLC) চালাতে পারে না। তাই একটা
-ছোট helper (`play_in_vlc_host.py`, শুধু Python standard library) একবার install করতে হয়। Firefox
-[native messaging](https://developer.mozilla.org/docs/Mozilla/Add-ons/WebExtensions/Native_messaging) দিয়ে শুধু এই
-add-on-কেই helper-এর সাথে কথা বলতে দেয়, অন্য কোনো website বা add-on পারে না।
+**কেন একটা ফাইল নামে:** Firefox-এর নিয়মে কোনো add-on নিজে থেকে কম্পিউটারের program চালাতে পারে না। তাই add-on
+ভিডিওর address দিয়ে একটা ছোট playlist (`.m3u`) বানায়, আর VLC install করা থাকলে এই ফাইল VLC-তেই খোলে।
+(Windows-এ VLC install-এর সময় "file associations" টিক দেওয়া থাকে, তাই আলাদা কিছু করতে হয় না।)
 
-**Install (একবারই):**
-1. [VLC](https://www.videolan.org/vlc/) আর [Python 3](https://www.python.org/downloads/) install করুন
-   (Windows-এ "Add python.exe to PATH" টিক দিন)।
-2. Release পেজ থেকে **`PlayInVLC-helper.zip`** নামিয়ে খুলুন, তারপর:
-   - Windows: `install_windows.bat`-এ double-click
-   - Linux / macOS: `sh install.sh`
-
-   Admin লাগে না। helper রাখা হয় `%LOCALAPPDATA%\PlayInVLC` (Windows), `~/.local/share/play-in-vlc` (Linux) বা
-   `~/Library/Application Support/PlayInVLC` (macOS)-এ।
-3. **`PlayInVLC-firefox.xpi`** Firefox-এ বসান। sign না করা `.xpi` হলে উপরের **Firefox add-on** অংশের মত
-   `about:debugging` → **Load Temporary Add-on…** দিয়ে বসান।
-4. Firefox restart দিন, তারপর toolbar-এর কমলা ▶ বাটন খুলুন। "Ready: VLC found" দেখালে সব ঠিক আছে।
-5. ঐচ্ছিক: YouTube ইত্যাদির জন্য `pip install yt-dlp` (অথবা SwiftGet একবার ভিডিও নামালে নিজেই yt-dlp নামিয়ে রাখে)।
-
-**Settings ফাইল (ঐচ্ছিক):** VLC অন্য জায়গায় থাকলে helper-এর folder-এ `play_in_vlc_config.json` বানান:
-```json
-{ "vlc_path": "D:\\Apps\\VLC\\vlc.exe", "vlc_args": ["--fullscreen"] }
-```
+**Mozilla Add-ons (AMO)-তে তোলা:** `python tools/build_vlc_firefox.py` চালালে `dist/PlayInVLC-firefox.xpi` তৈরি হয়।
+ওটাই [addons.mozilla.org/developers](https://addons.mozilla.org/developers/)-এ upload করুন। GitHub-এর build-ও Release-এ
+এই ফাইল রাখে।
 
 **যা মনে রাখবেন**
 - DRM দিয়ে সুরক্ষিত ভিডিও (Netflix, Prime Video ইত্যাদি) VLC-তে চলবে না।
-- Login লাগে এমন কিছু সাইটের ভিডিও VLC খুলতে পারে না, কারণ browser-এর cookies VLC-তে যায় না।
-- Snap বা Flatpak দিয়ে install করা Firefox-এ native messaging সবসময় কাজ করে না। তখন helper না থাকলে add-on একটা
-  `.m3u` playlist নামিয়ে দেয়, ওটা খুললেই VLC-তে চলে।
-- সরাতে: `install_windows.bat --uninstall` বা `sh install.sh --uninstall`।
-- Package বানাতে: `python tools/build_vlc_firefox.py` → `dist/PlayInVLC-firefox.xpi` আর `dist/PlayInVLC-helper.zip`।
+- Login লাগে এমন কিছু সাইটের ভিডিও চলে না, কারণ browser-এর cookies VLC-তে যায় না।
+- YouTube চলে VLC-এর নিজের YouTube support দিয়ে। YouTube বদলালে মাঝে মাঝে এটা কাজ করা বন্ধ করে, তখন VLC update করুন।
+- পেজে কোনো ভিডিও না পেলে "Start the video first" দেখায়। পেজের ভিডিওটা একবার চালু করে আবার চাপুন।
 
 ## ব্যবহার (Usage tips)
 - **Ctrl+F** — search, **Ctrl+N** — নতুন URL, **Ctrl+V** (main window-এ) — clipboard-এর link যোগ করে, **Ctrl+B** — batch, **Del** — delete।
@@ -199,11 +183,10 @@ SwiftGet/
 │   └── utils.py
 ├── browser-extension/     # Chrome/Edge Manifest V3 extension
 ├── vlc-extension/         # "Play in VLC" Firefox add-on
-│   └── native-host/       # helper that starts VLC (+ installers)
 ├── tests/test_engine.py   # python -m unittest discover -s tests
 ├── tools/make_icons.py    # regenerates the icons
 ├── tools/build_firefox.py # packages SwiftGet-firefox.xpi
-├── tools/build_vlc_firefox.py # packages PlayInVLC-firefox.xpi + PlayInVLC-helper.zip
+├── tools/build_vlc_firefox.py # packages PlayInVLC-firefox.xpi
 ├── installer/swiftget.iss # Inno Setup script -> SwiftGet-Setup.exe
 └── build_windows.bat
 ```

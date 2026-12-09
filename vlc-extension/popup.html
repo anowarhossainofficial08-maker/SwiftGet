@@ -30,33 +30,25 @@
     .stream button:hover { border-color: var(--accent); }
     .empty { color: var(--muted); }
     label { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
-    select { font: inherit; }
+    .status a { color: inherit; }
+    #error { color: #c62828; margin-top: 6px; }
     small { color: var(--muted); }
     code { font-size: 12px; }
   </style>
 </head>
 <body>
   <h1><img src="icons/icon48.png" alt="">Play in VLC</h1>
-  <div id="status" class="status">Checking the VLC helper…</div>
+  <div class="status warn">Click ▶, then open the saved file from Firefox's downloads (↓) &mdash; it plays in VLC.
+    Needs <a href="https://www.videolan.org/vlc/" target="_blank" rel="noopener">VLC</a> installed.</div>
   <button id="play" class="main">▶ Play this page in VLC</button>
+  <div id="error" hidden></div>
 
   <h2>Videos found on this page</h2>
   <div id="streams"><div class="empty">Nothing yet. Start the video in the page, then open this again.</div></div>
 
   <h2>Settings</h2>
   <label><input type="checkbox" id="overlay"> Show "Play in VLC" button on videos</label>
-  <label><input type="checkbox" id="pauseVideo"> Pause the browser video when VLC starts</label>
-  <label><input type="checkbox" id="useYtdlp"> Use yt-dlp for YouTube and other sites</label>
-  <label>Quality
-    <select id="maxHeight">
-      <option value="0">Best</option>
-      <option value="2160">Up to 2160p</option>
-      <option value="1080">Up to 1080p</option>
-      <option value="720">Up to 720p</option>
-      <option value="480">Up to 480p</option>
-    </select>
-  </label>
-  <label><input type="checkbox" id="m3uFallback"> Without the helper, save a .m3u playlist</label>
+  <label><input type="checkbox" id="pauseVideo"> Pause the browser video when sent to VLC</label>
   <small>Right-click a video, link or tab &rarr; "Play in VLC" also works. Shortcut: Alt+Shift+V.</small>
   <script src="popup.js"></script>
 </body>
