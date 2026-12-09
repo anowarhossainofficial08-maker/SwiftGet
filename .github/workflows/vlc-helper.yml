@@ -1,0 +1,52 @@
+name: Play in VLC (add-on + Windows helper)
+
+# Builds and checks the add-on and PlayInVLC-Helper.exe on every branch that changes them.
+# Nothing is published here; the release is made by build-windows.yml on main.
+on:
+  push:
+    paths:
+      - "vlc-extension/**"
+      - "vlc-helper/**"
+      - "tests/test_vlc_helper.py"
+      - "tools/build_vlc_firefox.py"
+      - "tools/check_vlc_helper_exe.py"
+      - ".github/workflows/vlc-helper.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Unit tests
+        run: python -m unittest tests.test_vlc_helper -v
+
+      - name: Build PlayInVLC-Helper.exe
+        run: |
+          python -m pip install pyinstaller
+          pyinstaller --noconfirm --onefile --windowed --name PlayInVLC-Helper `
+            --icon assets/playinvlc.ico vlc-helper/play_in_vlc_helper.py
+
+      - name: Check the .exe (install, talk like Firefox, open, uninstall)
+        run: python tools/check_vlc_helper_exe.py dist/PlayInVLC-Helper.exe
+
+      - name: Build the add-on
+        run: python tools/build_vlc_firefox.py dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PlayInVLC
+          path: |
+            dist/PlayInVLC-Helper.exe
+            dist/PlayInVLC-firefox.xpi

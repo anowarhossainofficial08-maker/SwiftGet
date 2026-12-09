@@ -574,7 +574,56 @@ async function savePlaylist(item) {
   return saveFile(playlistText({ ...item, url: target }), `${safeName(item.title)}.m3u`, "audio/x-mpegurl");
 }
 
-/** req: { url, referrer?, title?, tabId? } -> { ok, id?, error? } */
+// ---------------------------------------------------------------- direct play (optional helper)
+// Firefox does not let add-ons start programs. When the small "Play in VLC helper" is
+// installed (one double-click on Windows), the add-on hands it the playlist it built and the
+// helper starts VLC right away. Without it, the playlist is saved to Downloads instead.
+const HOST = "play_in_vlc";
+const HELPER_URL = "https://github.com/anowarhossainofficial08-maker/SwiftGet/releases/latest/download/PlayInVLC-Helper.exe";
+let helperCache = null; // { ok, vlc, version, time }
+
+async function helperStatus(force = false) {
+  // A missing helper is asked again soon, so a fresh install is noticed quickly.
+  const maxAge = helperCache && helperCache.ok ? 60000 : 15000;
+  if (!force && helperCache && Date.now() - helperCache.time < maxAge) return helperCache;
+  let res;
+  try {
+    res = await browser.runtime.sendNativeMessage(HOST, { action: "ping" });
+  } catch (e) {
+    res = { ok: false, missing: true };
+  }
+  helperCache = { ...(res || { ok: false }), time: Date.now() };
+  return helperCache;
+}
+
+// The same files the Downloads way would save, with fixed names, for the helper to write.
+function helperFiles(item) {
+  const files = [];
+  let target = item.url;
+  let text = item.text;
+  for (const file of item.extraFiles || []) {
+    const name = `${file.key}.m3u8`;
+    files.push({ name, text: file.text });
+    text = text.split(`{{${file.key}}}`).join(name);
+  }
+  if (text) {
+    files.push({ name: "stream.m3u8", text });
+    target = "stream.m3u8";
+  }
+  files.push({ name: "play.m3u", text: playlistText({ ...item, url: target }) });
+  return { action: "open", main: "play.m3u", files };
+}
+
+async function openWithHelper(item) {
+  try {
+    return await browser.runtime.sendNativeMessage(HOST, helperFiles(item));
+  } catch (e) {
+    helperCache = null;
+    return { ok: false, missing: true };
+  }
+}
+
+/** req: { url, kind?, text?, referrer?, title?, tabId? } -> { ok, direct?, id?, error? } */
 async function play(req) {
   if (!req.text && (!req.url || !/^(https?|rtmps?|rtsp|mms):\/\//i.test(req.url))) {
     flashBadge(req.tabId, "!", "#c62828");
@@ -586,6 +635,20 @@ async function play(req) {
       if (fixed) req = { ...req, text: fixed.master, extraFiles: fixed.files };
     } catch (e) { /* playlists not readable from here: VLC reads them itself */ }
   }
+  const helper = await helperStatus();
+  if (helper.ok) {
+    const res = await openWithHelper(req);
+    if (res && res.ok) {
+      flashBadge(req.tabId, "▶", "#2e7d32");
+      return { ok: true, direct: true };
+    }
+    if (res && res.noVlc) {
+      flashBadge(req.tabId, "!", "#c62828");
+      notify(res.error);
+      return { ok: false, error: res.error };
+    }
+    // Helper gone or refused: fall back to the Downloads way below.
+  }
   try {
     const id = await savePlaylist(req);
     flashBadge(req.tabId, "▶", "#2e7d32");
@@ -593,7 +656,7 @@ async function play(req) {
     if (!s.hintShown) {
       await browser.storage.local.set({ hintShown: true });
       notify("Open the saved file from Firefox's downloads list (the ↓ arrow) and it plays in VLC. "
-        + "VLC must be installed (videolan.org).", "Ready to play in VLC");
+        + "To skip this step, install the Play in VLC helper (see the add-on popup).", "Ready to play in VLC");
     }
     return { ok: true, id };
   } catch (e) {
@@ -689,7 +752,9 @@ function describeMedia(text) {
 
 async function streamReport(tabId) {
   const tab = await tabInfo(tabId);
+  const h = await helperStatus(true);
   const out = [`Play in VLC ${browser.runtime.getManifest().version} – stream details`,
+    `helper: ${h.ok ? `${h.version}, VLC ${h.vlc ? "found" : "NOT found"}` : "not installed"}`,
     `page: ${tab ? shortRef(tab.url) : "?"}`];
   try {
     const frames = await browser.tabs.executeScript(tabId, { allFrames: true, code: DURATION_CODE });
@@ -780,6 +845,8 @@ browser.runtime.onMessage.addListener((msg, sender) => {
       return playElement(senderTab, msg.src, msg.pageUrl, msg.title);
     case "playTab": // popup
       return playTab(msg.tabId, null, null);
+    case "helperStatus": // popup
+      return helperStatus(true).then((h) => ({ ...h, downloadUrl: HELPER_URL }));
     case "report": // popup: "Copy stream details"
       return streamReport(msg.tabId).catch((e) => "report failed: " + e.message);
     case "playUrl": { // a detected stream, from the popup

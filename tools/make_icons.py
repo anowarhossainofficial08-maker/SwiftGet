@@ -75,8 +75,8 @@ def vlc_pixel(x, y, size):
     return (r, g, b, round(255 * a))
 
 
-def write_ico(path, sizes):
-    images = [png_bytes(s) for s in sizes]
+def write_ico(path, sizes, pixel_fn=None):
+    images = [png_bytes(s, pixel_fn) for s in sizes]
     header = struct.pack("<HHH", 0, 1, len(images))
     offset = 6 + 16 * len(images)
     entries = b""
@@ -89,6 +89,7 @@ def write_ico(path, sizes):
 
 if __name__ == "__main__":
     write_ico(os.path.join(ROOT, "assets", "swiftget.ico"), [16, 24, 32, 48, 64, 256])
+    write_ico(os.path.join(ROOT, "assets", "playinvlc.ico"), [16, 24, 32, 48, 64, 256], vlc_pixel)
     for s in (16, 32, 48, 128):
         with open(os.path.join(ROOT, "browser-extension", "icons", f"icon{s}.png"), "wb") as f:
             f.write(png_bytes(s))

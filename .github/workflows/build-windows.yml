@@ -61,6 +61,14 @@ jobs:
       - name: Build Play in VLC add-on
         run: python tools/build_vlc_firefox.py dist
 
+      # Optional helper that lets the add-on open VLC directly (one double-click to install)
+      - name: Build and check PlayInVLC-Helper.exe
+        run: |
+          pyinstaller --noconfirm --onefile --windowed --name PlayInVLC-Helper `
+            --icon assets/playinvlc.ico vlc-helper/play_in_vlc_helper.py
+          python tools/check_vlc_helper_exe.py dist/PlayInVLC-Helper.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       # Code signing. If the repository has the secrets SIGN_PFX_BASE64 (a .pfx file encoded
       # as base64) and SIGN_PFX_PASSWORD, that certificate is used. Otherwise a fresh
       # self-signed "SwiftGet" certificate is made for this build; its private key only
@@ -94,9 +102,11 @@ jobs:
           "SIGN_PFX=$pfx" >> $env:GITHUB_ENV
           "SIGN_PASSWORD=$pass" >> $env:GITHUB_ENV
 
-      - name: Sign SwiftGet.exe
+      - name: Sign SwiftGet.exe and PlayInVLC-Helper.exe
         run: |
           & installer\sign.cmd dist\SwiftGet\SwiftGet.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & installer\sign.cmd dist\PlayInVLC-Helper.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build and sign SwiftGet-Setup.exe (Inno Setup)
@@ -113,7 +123,7 @@ jobs:
 
       - name: Check signatures
         run: |
-          foreach ($f in "dist\SwiftGet\SwiftGet.exe", "dist-installer\SwiftGet-Setup.exe") {
+          foreach ($f in "dist\SwiftGet\SwiftGet.exe", "dist-installer\SwiftGet-Setup.exe", "dist\PlayInVLC-Helper.exe") {
             $sig = Get-AuthenticodeSignature $f
             if (-not $sig.SignerCertificate) { throw "$f is not signed" }
             Write-Output "$f -> signed by $($sig.SignerCertificate.Subject) (status: $($sig.Status))"
@@ -152,14 +162,15 @@ jobs:
           $tag = "swiftget-v$version"
           Compress-Archive -Path portable/SwiftGet -DestinationPath SwiftGet-portable.zip -Force
           $files = @("dist-installer/SwiftGet-Setup.exe", "SwiftGet-portable.zip", "dist/SwiftGet-firefox.xpi",
-            "dist/PlayInVLC-firefox.xpi")
+            "dist/PlayInVLC-firefox.xpi", "dist/PlayInVLC-Helper.exe")
           $notes = @"
           SwiftGet Download Manager $version
 
           Install: download SwiftGet-Setup.exe, right-click > Properties > Unblock > OK, then run it and click Next > Install > Finish.
           The welcome screen then shows how to add the browser extension (one time).
           Firefox: use SwiftGet-firefox.xpi (see the README for the steps).
-          Play videos in VLC from Firefox: PlayInVLC-firefox.xpi (needs only VLC).
+          Play videos in VLC from Firefox: PlayInVLC-firefox.xpi (needs only VLC). For direct play without a
+          file in Downloads, also run PlayInVLC-Helper.exe once and restart Firefox.
 
           SwiftGet-portable.zip is the same app without installing.
           "@

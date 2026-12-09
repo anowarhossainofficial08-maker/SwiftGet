@@ -104,7 +104,7 @@
     busy = false;
     btn.disabled = false;
     if (res && res.ok) {
-      setState("Open it from Downloads ↓", "ok");
+      setState(res.direct ? "Playing in VLC" : "Open it from Downloads ↓", "ok");
       if ((await settings()).pauseVideo) { try { video.pause(); } catch (e) { /* ignore */ } }
     } else {
       setState(res && res.error && res.error.startsWith("No video") ? "Start the video first" : "Could not open", "err");

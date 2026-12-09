@@ -64,8 +64,8 @@ document.getElementById("play").addEventListener("click", async (e) => {
   btn.textContent = "Preparing…";
   const res = await browser.runtime.sendMessage({ type: "playTab", tabId: tab.id });
   if (res && res.ok) {
-    btn.textContent = "✓ Now open it from Downloads ↓";
-    setTimeout(() => window.close(), 1500);
+    btn.textContent = res.direct ? "✓ Playing in VLC" : "✓ Now open it from Downloads ↓";
+    setTimeout(() => window.close(), res.direct ? 700 : 1500);
   } else {
     btn.textContent = "▶ Play this page in VLC";
     errorEl.textContent = (res && res.error) || "Could not prepare the video.";
@@ -86,8 +86,36 @@ document.getElementById("report").addEventListener("click", async () => {
   }
 });
 
+// Direct play needs the small helper; without it the playlist goes to Downloads.
+function link(text, href) {
+  return Object.assign(document.createElement("a"), { textContent: text, href, target: "_blank", rel: "noopener" });
+}
+
+async function showMode() {
+  const el = document.getElementById("mode");
+  const h = await browser.runtime.sendMessage({ type: "helperStatus" });
+  if (h && h.ok && h.vlc) {
+    el.className = "status on";
+    el.textContent = "Direct play is on: ▶ opens VLC right away.";
+  } else if (h && h.ok) {
+    el.className = "status off";
+    el.replaceChildren("VLC was not found on this computer. Install ",
+      link("VLC", "https://www.videolan.org/vlc/"), ", then try again.");
+  } else {
+    el.className = "status warn";
+    el.replaceChildren(
+      "Click ▶, then open the saved file from Firefox's downloads (↓). ",
+      document.createElement("br"),
+      "To open VLC directly, install the ",
+      link("Play in VLC helper", (h && h.downloadUrl) || "#"),
+      " once (Windows: download, double-click, restart Firefox).",
+    );
+  }
+}
+
 (async () => {
   [tab] = await browser.tabs.query({ active: true, currentWindow: true });
   setupSettings();
   showStreams();
+  showMode();
 })();

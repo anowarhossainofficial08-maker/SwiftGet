@@ -1,10 +1,11 @@
 {
   "manifest_version": 2,
   "name": "Play in VLC",
-  "version": "1.0.6",
-  "description": "Play any web video in VLC media player with one click: videos on the page, links, and detected streams (HLS, DASH, MP4). Only needs VLC installed.",
+  "version": "1.1.0",
+  "description": "Play any web video in VLC media player with one click: videos on the page, links, and detected streams (HLS, DASH, MP4). Only needs VLC; the optional helper makes it open VLC directly.",
   "permissions": [
     "contextMenus",
+    "nativeMessaging",
     "notifications",
     "storage",
     "tabs",

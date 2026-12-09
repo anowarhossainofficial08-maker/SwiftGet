@@ -150,6 +150,15 @@ sign ছাড়াই স্থায়ী install করা যায়। 
 - Popup-এর নিচে **Copy stream details**: সমস্যা হলে এটা চেপে report copy করুন (link-এর token কেটে ছোট করা থাকে)।
 - `Downloads/Play in VLC/` folder-এর পুরোনো ফাইল ৩০ মিনিট পর নিজে থেকে মুছে যায়।
 
+**Download ছাড়া সরাসরি VLC-তে (ঐচ্ছিক helper):** একবার **`PlayInVLC-Helper.exe`** (Release পেজে আছে) double-click
+করে Firefox restart দিন। এরপর ▶ চাপলেই সরাসরি VLC খোলে, Downloads-এ কোনো ফাইল আসে না। Popup-এ সবুজ
+"Direct play is on" দেখাবে। Python বা অন্য কিছু লাগে না, admin-ও লাগে না।
+- Helper শুধু add-on-এর বানানো playlist নিজের folder-এ (`%LOCALAPPDATA%\PlayInVLC\playlists`) লিখে VLC চালায়, অন্য কিছু
+  করে না। পুরোনো playlist এক দিন পর মুছে যায়। শুধু এই add-on-ই এর সাথে কথা বলতে পারে।
+- সরাতে: `PlayInVLC-Helper.exe --uninstall`
+- Linux / macOS: `python3 vlc-helper/play_in_vlc_helper.py --install`
+- `.exe`-টা sign করা থাকলেও certificate self-signed, তাই প্রথমবার SmartScreen দেখাতে পারে: **More info → Run anyway**।
+
 **কেন একটা ফাইল নামে:** Firefox-এর নিয়মে কোনো add-on নিজে থেকে কম্পিউটারের program চালাতে পারে না। তাই add-on
 ভিডিওর address দিয়ে একটা ছোট playlist (`.m3u`) বানায়, আর VLC install করা থাকলে এই ফাইল VLC-তেই খোলে।
 (Windows-এ VLC install-এর সময় "file associations" টিক দেওয়া থাকে, তাই আলাদা কিছু করতে হয় না।)
@@ -189,6 +198,7 @@ SwiftGet/
 │   └── utils.py
 ├── browser-extension/     # Chrome/Edge Manifest V3 extension
 ├── vlc-extension/         # "Play in VLC" Firefox add-on
+├── vlc-helper/            # optional helper for direct play (PlayInVLC-Helper.exe)
 ├── tests/test_engine.py   # python -m unittest discover -s tests
 ├── tools/make_icons.py    # regenerates the icons
 ├── tools/build_firefox.py # packages SwiftGet-firefox.xpi
