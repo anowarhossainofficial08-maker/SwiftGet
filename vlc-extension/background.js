@@ -298,7 +298,7 @@ function pickForTab(tabId, pageUrl) {
   const site = vlcSiteUrl(pageUrl);
   if (site) return { url: site, referrer: "" };
   const best = rankedStreams(tabId)[0];
-  if (best) return { url: best.url, text: best.text, referrer: best.referrer !== undefined ? best.referrer : pageUrl };
+  if (best) return { url: best.url, kind: best.kind, text: best.text, referrer: best.referrer !== undefined ? best.referrer : pageUrl };
   return null;
 }
 
@@ -379,13 +379,139 @@ async function finished(id) {
   throw new Error("Saving the playlist took too long.");
 }
 
+// ---------------------------------------------------------------- HLS length fix
+// VLC 3 shows the longest track of an HLS stream as the movie length. Some servers give
+// their subtitle (or audio) track a single huge piece, e.g. 36000 s, so VLC shows 10:00:00
+// and the seek bar is useless. When a track is much longer than the video, VLC gets a copy
+// of the playlists in which that track is cut to the video's length. Subtitles stay.
+const LENGTH_SLACK = 60; // seconds a track may run past the video before it is fixed
+
+async function fetchText(url, timeoutMs = 10000) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { credentials: "include", cache: "no-store", signal: ctrl.signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return (await res.text()).slice(0, 2e6);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function absolute(uri, base) {
+  try { return new URL(uri, base).href; } catch (e) { return uri; }
+}
+
+function absoluteTag(line, base) {
+  return line.replace(/URI="([^"]*)"/g, (m, uri) => `URI="${absolute(uri, base)}"`);
+}
+
+function playlistLength(text) {
+  return [...text.matchAll(/#EXTINF:\s*([-\d.]+)/g)].reduce((a, m) => a + Math.max(0, parseFloat(m[1]) || 0), 0);
+}
+
+// A media playlist with absolute addresses, ending at `limit` seconds.
+function clampPlaylist(text, base, limit) {
+  const header = [];
+  const segments = [];
+  let cur = null;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || /^#EXT-X-(ENDLIST|TARGETDURATION)/.test(line)) continue;
+    if (!cur && !segments.length && line.startsWith("#") && !line.startsWith("#EXTINF")) {
+      header.push(absoluteTag(line, base));
+      continue;
+    }
+    cur = cur || { lines: [], dur: 0, inf: -1 };
+    if (line.startsWith("#EXTINF")) {
+      cur.dur = Math.max(0, parseFloat(line.slice(8)) || 0);
+      cur.inf = cur.lines.length;
+      cur.lines.push(line);
+    } else if (line.startsWith("#")) {
+      cur.lines.push(absoluteTag(line, base));
+    } else {
+      cur.lines.push(absolute(line, base));
+      segments.push(cur);
+      cur = null;
+    }
+  }
+  const body = [];
+  let total = 0;
+  let longest = 1;
+  for (const seg of segments) {
+    if (total >= limit - 0.001) break;
+    const dur = Math.min(seg.dur, limit - total);
+    if (seg.inf >= 0) seg.lines[seg.inf] = seg.lines[seg.inf].replace(/^#EXTINF:\s*[-\d.]+/, `#EXTINF:${dur.toFixed(3)}`);
+    body.push(...seg.lines);
+    total += dur;
+    longest = Math.max(longest, dur);
+  }
+  if (header[0] !== "#EXTM3U") header.unshift("#EXTM3U");
+  header.splice(1, 0, `#EXT-X-TARGETDURATION:${Math.ceil(longest)}`);
+  return [...header, ...body, "#EXT-X-ENDLIST", ""].join("\n");
+}
+
+/**
+ * For an HLS master playlist whose subtitle/audio tracks are far longer than the video:
+ * returns { master, files: [{ key, text }] } where the master has absolute addresses and
+ * refers to the fixed tracks as "{{key}}" (replaced by their file names once saved).
+ * Returns null when nothing needs fixing or the playlists cannot be read.
+ */
+async function fixTrackLengths(url, text) {
+  const base = url && /^https?:/i.test(url) ? url : "http://invalid.invalid/";
+  const master = text || await fetchText(url);
+  if (!/#EXT-X-STREAM-INF/.test(master)) return null;
+  const lines = master.split(/\r?\n/);
+  const i = lines.findIndex((l) => l.startsWith("#EXT-X-STREAM-INF"));
+  const variant = lines.slice(i + 1).find((l) => l.trim() && !l.startsWith("#"));
+  if (!variant) return null;
+  const videoLength = playlistLength(await fetchText(absolute(variant.trim(), base)));
+  if (!(videoLength > 0)) return null;
+
+  const files = [];
+  const fixedUri = new Map();
+  const tracks = lines.filter((l) => l.startsWith("#EXT-X-MEDIA") && /URI="/.test(l)).slice(0, 8);
+  for (const track of tracks) {
+    const uri = absolute(/URI="([^"]*)"/.exec(track)[1], base);
+    if (fixedUri.has(uri)) continue;
+    let trackText;
+    try { trackText = await fetchText(uri); } catch (e) { continue; }
+    if (playlistLength(trackText) <= videoLength + LENGTH_SLACK) continue;
+    const key = `track${files.length + 1}`;
+    files.push({ key, text: clampPlaylist(trackText, uri, videoLength) });
+    fixedUri.set(uri, key);
+  }
+  if (!files.length) return null;
+
+  const out = lines.map((line) => {
+    const t = line.trim();
+    if (!t) return t;
+    if (t.startsWith("#EXT-X-MEDIA")) {
+      return t.replace(/URI="([^"]*)"/, (m, u) => {
+        const abs = absolute(u, base);
+        return fixedUri.has(abs) ? `URI="{{${fixedUri.get(abs)}}}"` : `URI="${abs}"`;
+      });
+    }
+    return t.startsWith("#") ? absoluteTag(t, base) : absolute(t, base);
+  });
+  return { master: out.join("\n"), files };
+}
+
 async function savePlaylist(item) {
   let target = item.url;
-  if (item.text) {
-    // Save the player's playlist next to ours and point to it by file name.
+  let text = item.text;
+  const fileOf = async (id) => (await finished(id)).filename.split(/[\\/]/).pop();
+  // Fixed tracks first: the stream playlist needs their file names. Plain names (no spaces)
+  // because HLS resolves them like web addresses.
+  const plain = safeName(item.title).replace(/[^\w-]+/g, "_").slice(0, 40) || "video";
+  for (const file of item.extraFiles || []) {
+    const name = await fileOf(await saveFile(file.text, `${plain}-${file.key}.m3u8`, "application/vnd.apple.mpegurl"));
+    text = text.split(`{{${file.key}}}`).join(encodeURIComponent(name));
+  }
+  if (text) {
+    // Save the stream playlist next to ours and point to it by file name.
     const base = safeName(item.title).replace(/[#%;]+/g, " ").replace(/\s+/g, " ").trim() || "video";
-    const inner = await finished(await saveFile(item.text, `${base} - stream.m3u8`, "application/vnd.apple.mpegurl"));
-    target = inner.filename.split(/[\\/]/).pop();
+    target = await fileOf(await saveFile(text, `${base} - stream.m3u8`, "application/vnd.apple.mpegurl"));
   }
   return saveFile(playlistText({ ...item, url: target }), `${safeName(item.title)}.m3u`, "audio/x-mpegurl");
 }
@@ -395,6 +521,12 @@ async function play(req) {
   if (!req.text && (!req.url || !/^(https?|rtmps?|rtsp|mms):\/\//i.test(req.url))) {
     flashBadge(req.tabId, "!", "#c62828");
     return { ok: false, error: "This address cannot be played in VLC." };
+  }
+  if (req.kind === "HLS") {
+    try {
+      const fixed = await fixTrackLengths(req.text ? "" : req.url, req.text);
+      if (fixed) req = { ...req, text: fixed.master, extraFiles: fixed.files };
+    } catch (e) { /* playlists not readable from here: VLC reads them itself */ }
   }
   try {
     const id = await savePlaylist(req);
@@ -496,11 +628,6 @@ function describeMedia(text) {
   ];
 }
 
-async function fetchText(url) {
-  const res = await fetch(url, { credentials: "include", cache: "no-store" });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return (await res.text()).slice(0, 2e6);
-}
 
 async function streamReport(tabId) {
   const tab = await tabInfo(tabId);
@@ -527,6 +654,13 @@ async function streamReport(tabId) {
     let text = hls.text || await fetchText(hls.url);
     if (/#EXT-X-STREAM-INF/.test(text)) {
       out.push("--- master playlist ---", ...shortenPlaylist(text, base).slice(0, 20));
+      for (const m of text.matchAll(/#EXT-X-MEDIA:[^\n]*?TYPE=(\w+)[^\n]*?URI="([^"]*)"/g)) {
+        try {
+          out.push(`track ${m[1]}: ${hms(playlistLength(await fetchText(absolute(m[2], base))))}`);
+        } catch (e) {
+          out.push(`track ${m[1]}: not readable (${e.message})`);
+        }
+      }
       const lines = text.split(/\r?\n/);
       const i = lines.findIndex((l) => l.startsWith("#EXT-X-STREAM-INF"));
       const variant = lines.slice(i + 1).find((l) => l.trim() && !l.startsWith("#"));
@@ -592,7 +726,7 @@ browser.runtime.onMessage.addListener((msg, sender) => {
       return streamReport(msg.tabId).catch((e) => "report failed: " + e.message);
     case "playUrl": { // a detected stream, from the popup
       const entry = (found.get(msg.tabId) || []).find((x) => x.url === msg.url);
-      return play({ url: msg.url, text: entry && entry.text, title: msg.title, tabId: msg.tabId,
+      return play({ url: msg.url, kind: entry && entry.kind, text: entry && entry.text, title: msg.title, tabId: msg.tabId,
                     referrer: entry && entry.referrer !== undefined ? entry.referrer : msg.referrer });
     }
     case "pagePlaylist": // hook.js

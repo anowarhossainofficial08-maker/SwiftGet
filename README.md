@@ -145,6 +145,9 @@ sign ছাড়াই স্থায়ী install করা যায়। 
 - অনেক movie সাইটের player ভিডিওর playlist লুকিয়ে রাখে (`.m3u8` ছাড়া link, `text/plain` type, বা browser-এর ভেতরেই
   বানানো `blob:` playlist)। Add-on এগুলোও চিনে নেয়। শেষেরটার জন্য পাশে `… - stream.m3u8` নামে আরেকটা ফাইল সেভ হয়,
   `.m3u` ফাইলটা সেটাকেই খোলে।
+- কিছু সাইটের subtitle track-এর দৈর্ঘ্য ভুয়া (যেমন ১০ ঘণ্টা), তাতে VLC movie-র দৈর্ঘ্য ১০:০০:০০ দেখাত। Add-on এখন
+  এমন track ভিডিওর দৈর্ঘ্যে কেটে দেয় (subtitle থেকে যায়), তাই seek bar ঠিক থাকে। তখন পাশে আরও ১–২টা ছোট `.m3u8` ফাইল সেভ হয়।
+- Popup-এর নিচে **Copy stream details**: সমস্যা হলে এটা চেপে report copy করুন (link-এর token কেটে ছোট করা থাকে)।
 - `Downloads/Play in VLC/` folder-এর পুরোনো ফাইল ৩০ মিনিট পর নিজে থেকে মুছে যায়।
 
 **কেন একটা ফাইল নামে:** Firefox-এর নিয়মে কোনো add-on নিজে থেকে কম্পিউটারের program চালাতে পারে না। তাই add-on
