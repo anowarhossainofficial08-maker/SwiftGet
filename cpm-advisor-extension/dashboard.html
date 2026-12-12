@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="bn">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CPM Country Advisor</title>
+  <link rel="icon" href="icons/icon32.png">
+  <link rel="stylesheet" href="dashboard.css">
+</head>
+<body>
+<header class="top">
+  <img src="icons/icon48.png" alt="" width="32" height="32">
+  <div>
+    <h1>CPM Country Advisor</h1>
+    <p class="muted">আপনার Adsterra Smartlink-এর real data দেখে বলে দেয় কোন দেশে CPM বেশি, কোন দেশে কত পর্যন্ত bid করা যায়, আর কোন দেশ বাদ দেওয়া উচিত।</p>
+  </div>
+</header>
+
+<main>
+  <section class="card" id="sourceCard">
+    <h2>১. Data আনুন</h2>
+    <div class="grid2">
+      <div>
+        <label for="apiKey">Adsterra Publisher API key</label>
+        <div class="row">
+          <input id="apiKey" type="password" autocomplete="off" placeholder="API key paste করুন">
+          <button id="toggleKey" class="ghost" type="button" title="দেখান/লুকান">👁</button>
+        </div>
+        <p class="hint">Adsterra publisher panel ▸ <b>Profile ▸ API</b> থেকে token বানান। key শুধু আপনার browser-এ সেভ থাকে, আর শুধু api3.adsterra.com-এ পাঠানো হয়।</p>
+      </div>
+      <div>
+        <label for="period">সময়</label>
+        <div class="row">
+          <select id="period">
+            <option value="7">গত ৭ দিন</option>
+            <option value="14">গত ১৪ দিন</option>
+            <option value="30" selected>গত ৩০ দিন</option>
+            <option value="60">গত ৬০ দিন</option>
+          </select>
+          <button id="loadApi" class="primary" type="button">Adsterra থেকে আনুন</button>
+        </div>
+        <p class="hint">আগের সমান সময়ের data-ও আনা হয়, যাতে প্রতিটা দেশের CPM বাড়ছে না কমছে দেখা যায়।</p>
+      </div>
+    </div>
+    <div class="or"><span>অথবা</span></div>
+    <div class="row wrap">
+      <label class="filebtn ghost">
+        CSV import করুন
+        <input id="csvFile" type="file" accept=".csv,.tsv,.txt">
+      </label>
+      <span class="hint">Adsterra Statistics পেজে <b>Countries</b> দিয়ে group করে export করা CSV দিন (Country, Impressions, Revenue কলাম লাগবে)।</span>
+    </div>
+    <div id="status" class="status" hidden></div>
+    <details id="rawBox" hidden>
+      <summary>Raw API response (সমস্যা হলে এটা দেখান)</summary>
+      <pre id="raw"></pre>
+    </details>
+  </section>
+
+  <section class="card">
+    <h2>২. আপনার হিসাব</h2>
+    <div class="grid3">
+      <div>
+        <label for="minImpr">কমপক্ষে কত impression হলে ভরসা করবেন</label>
+        <input id="minImpr" type="number" min="0" step="100" value="1000">
+        <p class="hint">এর কম traffic-এর দেশের CPM-কে গড়ের দিকে টেনে হিসাব করা হয়, যাতে ২-৪টা ভাগ্যবান click দেখে ভুল দেশ না বাছেন।</p>
+      </div>
+      <div>
+        <label for="margin">টার্গেট profit margin (%)</label>
+        <input id="margin" type="number" min="0" max="95" step="5" value="30">
+        <p class="hint">Max bid = CPM × (১ − margin)। এর বেশি দামে traffic কিনলে লাভ টার্গেটের নিচে নামবে।</p>
+      </div>
+      <div>
+        <label>Traffic-এর খরচ</label>
+        <p class="hint">টেবিলের <b>আপনার খরচ</b> কলামে প্রতি দেশের জন্য ad network-এ যে দামে কিনছেন সেটা দিন: <b>প্রতি ১০০০ visit-এ $</b>। CPC হলে CPC × ১০০০ লিখুন। খরচ দিলে আসল লাভ/ক্ষতি আর ROI দেখাবে।</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="results" hidden>
+    <div class="tiles">
+      <div class="tile"><span class="muted">মোট আয়</span><b id="tRev">–</b></div>
+      <div class="tile"><span class="muted">মোট impression</span><b id="tImpr">–</b></div>
+      <div class="tile"><span class="muted">গড় CPM</span><b id="tCpm">–</b></div>
+      <div class="tile"><span class="muted">দেশ</span><b id="tCountries">–</b></div>
+    </div>
+
+    <div class="grid2">
+      <section class="card picks good">
+        <div class="pickhead">
+          <h2>✅ এই দেশগুলো target করুন</h2>
+          <button class="ghost small" data-copy="good" type="button">Code copy</button>
+        </div>
+        <p class="hint" id="goodNote"></p>
+        <div class="chips" id="goodChips"></div>
+      </section>
+      <section class="card picks bad">
+        <div class="pickhead">
+          <h2>⛔ এগুলো বাদ দিন / blacklist</h2>
+          <button class="ghost small" data-copy="bad" type="button">Code copy</button>
+        </div>
+        <p class="hint" id="badNote"></p>
+        <div class="chips" id="badChips"></div>
+      </section>
+    </div>
+
+    <section class="card">
+      <div class="tablehead">
+        <h2>সব দেশ</h2>
+        <div class="row">
+          <input id="search" type="search" placeholder="দেশ খুঁজুন">
+          <button id="exportCsv" class="ghost" type="button">CSV export</button>
+        </div>
+      </div>
+      <div class="tablewrap">
+        <table id="table">
+          <thead>
+            <tr>
+              <th data-sort="name">দেশ</th>
+              <th data-sort="impressions" class="num">Impression</th>
+              <th data-sort="revenue" class="num">আয়</th>
+              <th data-sort="cpm" class="num">CPM</th>
+              <th data-sort="adjCpm" class="num" title="কম traffic-এর দেশের CPM গড়ের দিকে ঠিক করা">ঠিক করা CPM</th>
+              <th data-sort="trend" class="num">ট্রেন্ড</th>
+              <th data-sort="maxBid" class="num" title="এর বেশি দামে কিনবেন না">Max bid /1000</th>
+              <th class="num">আপনার খরচ /1000</th>
+              <th data-sort="profit" class="num">লাভ /1000</th>
+              <th data-sort="rank">পরামর্শ</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p class="hint">কলামের নামে click করে sort করুন। Adsterra যে দিনের data এখনো পুরো হিসাব করেনি, সেটা পরে একটু বদলাতে পারে।</p>
+    </section>
+  </section>
+
+  <section class="card" id="guide">
+    <h2>Data না থাকলে: সাধারণ ধারণা</h2>
+    <p>Smartlink-এ সাধারণত এই দেশগুলোতে CPM বেশি দেয়। তবে আসল CPM আপনার traffic-এর ধরন (mobile/desktop, OS, কোন source) অনুযায়ী অনেক বদলায়, তাই অল্প budget দিয়ে test করে উপরের tool দিয়ে নিজের data দেখে সিদ্ধান্ত নিন।</p>
+    <div class="tiers">
+      <div><b>Tier 1</b><span>US, CA, GB, AU, NZ, DE, CH, NO, SE, DK, NL, IE, AT, BE, FI</span></div>
+      <div><b>Tier 2</b><span>FR, IT, ES, JP, KR, SG, HK, AE, SA, IL, PL, CZ, PT, QA, KW</span></div>
+      <div><b>Tier 3</b><span>বাকি প্রায় সব দেশ। traffic সস্তা, তবে CPM অনেক কম</span></div>
+    </div>
+  </section>
+</main>
+
+<div id="toast" class="toast" hidden></div>
+<script src="advisor.js"></script>
+<script src="dashboard.js"></script>
+</body>
+</html>

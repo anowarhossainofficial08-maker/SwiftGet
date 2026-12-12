@@ -1,0 +1,58 @@
+// Run: node cpm-advisor-extension/tests/test_advisor.js
+const assert = require('assert');
+const A = require('../advisor.js');
+
+// API shapes
+let rows = A.normalizeApi({ items: [
+  { country: 'US', impression: 20000, clicks: 10, revenue: 60 },
+  { country: 'United Kingdom', impression: '10,000', revenue: '25.5' },
+  { country: 'BD', impression: 50000, revenue: 10 },
+  { country: 'NO', impression: 200, revenue: 5 },   // tiny sample, huge raw CPM
+  { country: 'US', impression: 5000, revenue: 15 }, // merged with first US row
+]});
+const by = Object.fromEntries(rows.map(r => [r.code, r]));
+assert.strictEqual(by.US.impressions, 25000);
+assert.strictEqual(by.US.revenue, 75);
+assert.strictEqual(by.GB.impressions, 10000);
+assert.ok(A.normalizeApi({ items: { DE: { impression: 1, revenue: 1 } } })[0].code === 'DE');
+assert.throws(() => A.normalizeApi({ items: [{ date: '2026-01-01', impression: 1 }] }), /country/);
+assert.throws(() => A.normalizeApi({ message: 'x' }), /statistics/);
+
+// numbers
+assert.strictEqual(A.num('$1,234.50'), 1234.5);
+assert.strictEqual(A.num('1.234,50'), 1234.5);
+assert.strictEqual(A.num('12,5'), 12.5);
+
+// analysis
+let r = A.analyze(rows, [], { minImpr: 1000, margin: 30, costs: {} });
+const a = Object.fromEntries(r.rows.map(x => [x.code, x]));
+assert.strictEqual(a.NO.verdict, 'test', 'small sample must not be a top pick');
+assert.ok(a.NO.adjCpm < a.NO.cpm);
+assert.strictEqual(a.US.verdict, 'top');
+assert.strictEqual(a.BD.verdict, 'avoid');
+assert.ok(Math.abs(a.US.maxBid - a.US.adjCpm * 0.7) < 1e-9);
+assert.deepStrictEqual(r.good.map(x => x.code)[0], 'US');
+assert.ok(r.bad.some(x => x.code === 'BD'));
+
+// costs -> scale / lower / pause
+r = A.analyze(rows, [], { minImpr: 1000, margin: 30, costs: { US: 1.5, GB: 2.4, BD: 0.5 } });
+const c = Object.fromEntries(r.rows.map(x => [x.code, x]));
+assert.strictEqual(c.US.verdict, 'scale');  // cpm 3.0 vs cost 1.5 -> ROI 100%
+assert.strictEqual(c.GB.verdict, 'lower');  // cpm 2.55 vs 2.4 -> ROI 6%
+assert.strictEqual(c.BD.verdict, 'pause');  // cpm 0.2 vs 0.5 -> loss
+assert.strictEqual(r.bad[0].code, 'BD');
+
+// trend
+r = A.analyze(rows, [{ code: 'US', impressions: 20000, revenue: 100 }], { minImpr: 1000, margin: 30 });
+const us = r.rows.find(x => x.code === 'US');
+assert.ok(Math.abs(us.trend - (3 - 5) / 5) < 1e-9);
+assert.match(us.note, /কমেছে/);
+
+// CSV (semicolon, quotes, total row)
+rows = A.parseCsv('﻿Country;Impressions;Clicks;CTR;CPM;Revenue\n"United States";"1.000";1;0,1%;3,00;"3,00"\nGermany;2000;0;0;1;2\nTotal;3000;1;;;5\n');
+assert.strictEqual(rows.length, 2);
+assert.strictEqual(rows.find(x => x.code === 'US').impressions, 1000);
+assert.strictEqual(rows.find(x => x.code === 'DE').revenue, 2);
+assert.throws(() => A.parseCsv('a,b\n1,2'), /Country/);
+
+console.log('all advisor tests passed');
