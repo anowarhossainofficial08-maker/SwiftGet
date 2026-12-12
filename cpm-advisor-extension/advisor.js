@@ -252,11 +252,11 @@
     native: 'Native Banner', directlink: 'Direct Link', smartlink: 'Direct Link', inpagepush: 'In-Page Push',
     push: 'In-Page Push', interstitial: 'Interstitial', video: 'Video',
   };
-  const DEVICE_NAMES = { mobile: 'Mobile', desktop: 'Desktop', tablet: 'Tablet', android: 'Android', ios: 'iOS', windows: 'Windows', macos: 'macOS', linux: 'Linux' };
+  const DEVICE_NAMES = { mobiletablet: 'Mobile', mobileandtablet: 'Mobile', mobile: 'Mobile', desktop: 'Desktop', tablet: 'Tablet', android: 'Android', ios: 'iOS', windows: 'Windows', macos: 'macOS', linux: 'Linux' };
   function cleanLabel(v, table) {
     if (v == null) return undefined;
     const s = String(v).trim();
-    if (!s) return undefined;
+    if (!s || /^\d+$/.test(s)) return undefined; // numeric ids say nothing to the user
     const k = s.toLowerCase().replace(/[^a-z]/g, '').replace(/s$/, '');
     return table[k] || table[k + 's'] || s.slice(0, 30);
   }
@@ -342,7 +342,7 @@
     function push(code, price, obj, ctx) {
       out.push({
         code, name: countryName(code), value: price.value, field: price.field,
-        metric: metricOf(price.field, ctx.metric),
+        metric: metricOf(price.field, ctx.metric || meta.metric),
         min: obj ? rangeOf(obj, 'min') : undefined, max: obj ? rangeOf(obj, 'max') : undefined,
         format: formatName((obj && ctxValue(obj, 'format')) || ctx.format || meta.format),
         device: deviceName((obj && ctxValue(obj, 'device')) || ctx.device || meta.device),
@@ -388,10 +388,56 @@
       }
     }
     walk(json, {}, 0);
+    // The estimate for ONE country chosen in the form often comes back without the country in it
+    // ({"recommended_price": 0.5}); then the country comes from the request (meta.country).
+    if (!out.length && meta.country) {
+      const queue = [json];
+      for (let i = 0; i < queue.length && i < 500; i++) {
+        const n = queue[i];
+        if (!n || typeof n !== 'object') continue;
+        if (!Array.isArray(n)) {
+          const p = priceOrRange(n);
+          if (p) { push(meta.country, p, n, {}); break; }
+        }
+        for (const v of Object.values(n)) if (v && typeof v === 'object') queue.push(v);
+      }
+    }
     // de-duplicate (same country/format/device/metric): keep the last one seen
     const map = new Map();
     for (const r of out) map.set(rateKey(r), r);
     return [...map.values()];
+  }
+
+  let NAMES_BY_LENGTH = null;
+  function findCountryInText(line) {
+    NAMES_BY_LENGTH ||= [...nameToCode.keys()].sort((a, b) => b.length - a.length);
+    const lower = String(line).toLowerCase();
+    for (const n of NAMES_BY_LENGTH) {
+      if (n.length < 4) continue;
+      const i = lower.indexOf(n);
+      if (i >= 0 && !/[a-z]/.test(lower[i - 1] || '') && !/[a-z]/.test(lower[i + n.length] || '')
+          && !/\bnew\s$/.test(lower.slice(Math.max(0, i - 4), i))) return nameToCode.get(n);
+    }
+    for (const t of String(line).split(/[^A-Za-z]+/)) { const c = /^[A-Z]{2}$/.test(t) && countryCode(t, { allowLower: false }); if (c) return c; }
+    return null;
+  }
+  function findPriceInText(line) {
+    // "$1.25" / "1.25 $" / "1.25 USD" wins over any other number on the line
+    const dollar = line.match(/\$\s*(\d+(?:[.,]\d+)?)|(\d+(?:[.,]\d+)?)\s*(?:\$|usd\b)/i);
+    if (dollar) { const v = num(dollar[1] || dollar[2]); if (v > 0 && v < 1000) return v; }
+    // otherwise the first decimal number that isn't a count ("1,234"), a percentage or a whole number
+    const re = /(\d[\d.,]*)(\s*%)?/g;
+    let m;
+    while ((m = re.exec(line))) {
+      const t = m[1].replace(/[.,]+$/, '');
+      if (m[2]) continue;
+      if (!/[.,]\d/.test(t)) continue;
+      if ((t.match(/[.,]/g) || []).length > 1) continue;
+      if (/^[1-9]\d{0,2},\d{3}$/.test(t)) continue;
+      const v = num(t);
+      if (v > 0 && v < 1000) return v;
+    }
+    return null;
   }
 
   // Text copied from a page or a spreadsheet: one country + one price per line,
@@ -399,36 +445,8 @@
   function parsePasted(text) {
     const out = new Map();
     const lines = String(text).split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-    const allNames = [...nameToCode.keys()].sort((a, b) => b.length - a.length);
-    function findCountry(line) {
-      const lower = line.toLowerCase();
-      for (const n of allNames) {
-        if (n.length < 4) continue;
-        const i = lower.indexOf(n);
-        if (i >= 0 && !/[a-z]/.test(lower[i - 1] || '') && !/[a-z]/.test(lower[i + n.length] || '')
-            && !/\bnew\s$/.test(lower.slice(Math.max(0, i - 4), i))) return nameToCode.get(n);
-      }
-      for (const t of line.split(/[^A-Za-z]+/)) { const c = /^[A-Z]{2}$/.test(t) && countryCode(t, { allowLower: false }); if (c) return c; }
-      return null;
-    }
-    function findPrice(line) {
-      // "$1.25" / "1.25 $" / "1.25 USD" wins over any other number on the line
-      const dollar = line.match(/\$\s*(\d+(?:[.,]\d+)?)|(\d+(?:[.,]\d+)?)\s*(?:\$|usd\b)/i);
-      if (dollar) { const v = num(dollar[1] || dollar[2]); if (v > 0 && v < 1000) return v; }
-      // otherwise the first decimal number that isn't a count ("1,234"), a percentage or a whole number
-      const re = /(\d[\d.,]*)(\s*%)?/g;
-      let m;
-      while ((m = re.exec(line))) {
-        const t = m[1].replace(/[.,]+$/, '');
-        if (m[2]) continue;
-        if (!/[.,]\d/.test(t)) continue;
-        if ((t.match(/[.,]/g) || []).length > 1) continue;
-        if (/^[1-9]\d{0,2},\d{3}$/.test(t)) continue;
-        const v = num(t);
-        if (v > 0 && v < 1000) return v;
-      }
-      return null;
-    }
+    const findCountry = findCountryInText;
+    const findPrice = findPriceInText;
     let pending = null, pendingAge = 0;
     for (const line of lines) {
       const c = findCountry(line);
@@ -441,6 +459,80 @@
     }
     const metric = /\bcpc\b/i.test(text) && !/\bcpm\b/i.test(text) ? 'CPC' : 'CPM';
     return [...out].map(([code, value]) => ({ code, name: countryName(code), value, field: 'pasted', metric }));
+  }
+
+  // Adsterra "Create campaign" page: the "Smart traffic estimation" side panel shows the
+  // estimate for what is chosen in the form. sel = {country, format, device, metric} read from the form.
+  function readEstimatePanel(panelText, sel = {}) {
+    const text = String(panelText || '');
+    const metric = sel.metric || (/\bcpc\b/i.test(text) ? 'CPC' : /\bcpa\b/i.test(text) ? 'CPA' : 'CPM');
+    const base = { metric, format: formatName(sel.format), device: deviceName(sel.device) };
+    // several countries listed in the panel (bulk input)
+    const many = parsePasted(text);
+    if (many.length >= 2) return many.map(r => ({ ...r, ...base, field: 'estimation panel' }));
+
+    const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean)
+      .filter(l => !/balance|budget|spent|deposit/i.test(l));
+    const preferred = lines.filter(l => /recommend|suggest|optimal|bid|cpm|cpc|cpa|price|rate/i.test(l));
+    let value = null, min, max;
+    for (const l of [...preferred, ...lines.filter(l => /\$/.test(l))]) {
+      const amounts = [...l.matchAll(/\$\s*(\d+(?:[.,]\d+)?)/g)].map(m => num(m[1])).filter(v => v > 0 && v < 1000);
+      if (amounts.length >= 2 && /[-–—]|to/i.test(l)) { min = Math.min(...amounts); max = Math.max(...amounts); value = (min + max) / 2; break; }
+      const v = findPriceInText(l);
+      if (v) { value = v; break; }
+    }
+    const code = sel.country || (many[0] && many[0].code) || findCountryInText(text);
+    if (!value || !code) return [];
+    return [{ code, name: countryName(code), value, min, max, ...base, field: 'estimation panel' }];
+  }
+
+  // What the page asked for: country / ad unit / device / pricing type, from the request URL and body.
+  // Used when the answer itself doesn't repeat them.
+  function requestMeta(url, body) {
+    const params = {};
+    const add = (k, v) => { (params[k] ||= []).push(v); };
+    try { new URL(url, 'https://x.invalid').searchParams.forEach((v, k) => add(k, v)); } catch (_) {}
+    if (typeof body === 'string' && body) {
+      let j = null;
+      try { j = JSON.parse(body); } catch (_) {}
+      if (j && typeof j === 'object') {
+        // keys keep their path ("countries.code") so a nested {code:"GB"} under "countries" still reads as a country
+        (function walk(o, depth, path) {
+          if (!o || typeof o !== 'object' || depth > 6) return;
+          for (const [k, v] of Object.entries(o)) {
+            const key = path ? `${path}.${k}` : k;
+            if (v && typeof v === 'object' && !Array.isArray(v)) walk(v, depth + 1, key);
+            else if (Array.isArray(v)) v.forEach(x => (x && typeof x === 'object' ? walk(x, depth + 1, key) : add(key, x)));
+            else add(key, v);
+          }
+        })(j, 0, '');
+      } else {
+        try { new URLSearchParams(body).forEach((v, k) => add(k, v)); } catch (_) {}
+      }
+    }
+    const meta = {};
+    const keysLike = (re) => Object.keys(params).filter(k => re.test(k.replace(/\[\]$/, '')));
+    const countries = new Set();
+    for (const k of keysLike(/country|countries|geo/i)) {
+      for (const v of params[k]) for (const part of String(v).split(/[,;|]/)) {
+        const c = countryCode(part.trim(), { allowLower: true });
+        if (c) countries.add(c);
+      }
+    }
+    if (countries.size === 1) meta.country = [...countries][0];
+    for (const k of keysLike(/format|ad_?unit|adunit|ad_?type|product/i)) {
+      const f = params[k].map(formatName).find(Boolean);
+      if (f && FORMAT_WORD_RE.test(f.toLowerCase().replace(/[\s-]+/g, '_'))) { meta.format = f; break; }
+    }
+    for (const k of keysLike(/device/i)) {
+      const d = params[k].map(deviceName).find(Boolean);
+      if (d) { meta.device = d; break; }
+    }
+    for (const k of keysLike(/pricing|price_?type|pricing_?model|model/i)) {
+      const m = params[k].map(v => String(v).toUpperCase()).find(v => ['CPM', 'CPC', 'CPA'].includes(v));
+      if (m) { meta.metric = m; break; }
+    }
+    return meta;
   }
 
   function rateKey(r) { return [r.code, r.format || '', r.device || '', r.metric || 'CPM'].join('|'); }
@@ -501,7 +593,7 @@
 
   const api = {
     toCountry, num, normalizeApi, parseCsv, analyze, money, pct, fmtInt,
-    countryCode, countryName, extractRates, parsePasted, mergeRates, rankMarket, contextsOf, rateKey, formatName, deviceName,
+    countryCode, countryName, extractRates, parsePasted, mergeRates, rankMarket, contextsOf, rateKey, formatName, deviceName, requestMeta, findCountryInText, findPriceInText, readEstimatePanel,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Advisor = api;

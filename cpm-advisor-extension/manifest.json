@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "CPM Country Advisor for Adsterra",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Find which countries pay the highest CPM before you run a campaign: collects live per-country bids from the Adsterra advertiser panel and ranks them.",
   "permissions": ["storage"],
   "host_permissions": ["https://api3.adsterra.com/*"],

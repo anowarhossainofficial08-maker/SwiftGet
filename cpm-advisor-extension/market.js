@@ -99,9 +99,10 @@
 
   function renderResults() {
     const { list } = last;
+    const kinds = [filter.format, filter.device, filter.metric].filter(Boolean).join(' · ');
     el('mSummary').textContent = list.length
-      ? `${list.length}টা দেশ · শেষ আপডেট ${ago(Math.max(...list.map(r => r.at)))}`
-      : 'এই filter-এ কোনো রেট নেই';
+      ? `${kinds ? kinds + ': ' : ''}${list.length}টা দেশ · শেষ আপডেট ${ago(Math.max(...list.map(r => r.at)))}`
+      : 'এই বাছাইয়ে কোনো রেট নেই';
     const { top, low } = picks();
     chips('mTopChips', top);
     chips('mLowChips', low, list.length < 4 ? 'আরো দেশের রেট এলে দেখাবে' : '');

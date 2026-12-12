@@ -99,4 +99,19 @@ assert.strictEqual(A.extractRates([{ type: 'country', country: 'US', cpm: 1.2 }]
 assert.strictEqual(A.extractRates([{ type: 'Social Bar', country: 'US', cpm: 1.2 }])[0].format, 'Social Bar');
 assert.deepStrictEqual(A.extractRates({ pop_under: { US: 1, GB: 2 } }).map(r => r.format), ['Popunder', 'Popunder']);
 
+// Adsterra "Create campaign": estimate for the one country chosen in the form
+let meta = A.requestMeta('/api/v3/campaign/estimation', JSON.stringify({
+  name: 'Germany test', device_format: 'Mobile + Tablet', ad_unit: 'Social Bar', pricing_type: 'cpc', countries: [{ code: 'GB' }] }));
+assert.deepStrictEqual(meta, { country: 'GB', format: 'Social Bar', device: 'Mobile', metric: 'CPC' });
+let est = A.extractRates({ data: { traffic: 120000, recommended_bid: 0.05, min_bid: 0.04, max_bid: 0.07 } }, meta);
+assert.deepStrictEqual(est.map(r => [r.code, r.value, r.min, r.max, r.metric, r.format]), [['GB', 0.05, 0.04, 0.07, 'CPC', 'Social Bar']]);
+assert.deepStrictEqual(A.requestMeta('/x?country[]=US&country[]=GB&ad_unit=6', ''), {});   // 2 countries / numeric id: no guess
+assert.deepStrictEqual(A.extractRates({ ok: true, balance: 5 }, {}), []);
+assert.deepStrictEqual(A.readEstimatePanel('Smart traffic estimation\nRecommended price\n$0.450\nEstimated impressions 1,234,000',
+  { country: 'US', format: 'popunder', device: 'Desktop', metric: 'CPM' }).map(r => [r.code, r.value, r.format, r.device]), [['US', 0.45, 'Popunder', 'Desktop']]);
+assert.deepStrictEqual(A.readEstimatePanel('Recommended bid: $0.010 - $0.030', { country: 'IN', metric: 'CPC' })
+  .map(r => [r.value, r.min, r.max, r.metric]), [[0.02, 0.01, 0.03, 'CPC']]);
+assert.deepStrictEqual(A.readEstimatePanel('Smart traffic estimation\nAdd ad unit, pricing type and country for estimation', { country: 'US' }), []);
+assert.deepStrictEqual(A.readEstimatePanel('Balance: $5.00', { country: 'US' }), []);
+
 console.log('all advisor tests passed');

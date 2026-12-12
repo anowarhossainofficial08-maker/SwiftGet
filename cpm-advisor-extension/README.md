@@ -1,7 +1,7 @@
 # CPM Country Advisor (Adsterra)
 
 Campaign চালানোর **আগেই** জানুন কোন দেশে advertiser-রা এখন সবচেয়ে বেশি CPM দিচ্ছে। রেটগুলো আসে Adsterra-র
-advertiser panel-এর Traffic Estimator থেকে, তাই এগুলো live market রেট, আপনার নিজের account-এর পুরনো data না।
+advertiser panel-এর Create campaign পেজের "Smart traffic estimation" থেকে, তাই এগুলো live market রেট, আপনার নিজের account-এর পুরনো data না।
 
 ## যা করে
 
@@ -18,12 +18,16 @@ advertiser panel-এর Traffic Estimator থেকে, তাই এগুল�
 2. **Load unpacked** চেপে এই `cpm-advisor-extension` folder বেছে নিন।
    আগের version load করা থাকলে সেটার **⟳ Reload** চাপুন।
 
-## ব্যবহার (৩টা ধাপ)
+## ব্যবহার
 
-1. **Adsterra-র Advertiser account-এ login করুন।** Publisher account না, Advertiser account। না থাকলে ফ্রি খুলে নিন।
-2. **নতুন campaign বানানোর পেজে দেশ বাছুন।** Traffic Estimator যে CPM দেখায় সেটা নিজে থেকে ধরা হয়।
-   পেজের নিচে ডানে সবুজ বক্সে লেখা আসবে "✅ এই পেজ থেকে Xটা দেশের রেট পাওয়া গেছে"। campaign চালু বা টাকা দেওয়ার দরকার নেই।
-3. **সবুজ বক্সের "ফলাফল দেখুন" চাপুন** (অথবা toolbar-এ extension icon)। পাবেন:
+1. **Adsterra-র Advertiser account-এ login করে Create campaign পেজ খুলুন**
+   (`https://beta.partners.adsterra.com/campaign/request`, dashboard-এর বাটনও এটাই খোলে)।
+2. **Device format, Ad unit (যেমন Popunder) আর CPM বাছুন।** Campaign name, Landing URL কিছু লিখতে হবে না,
+   campaign চালু বা টাকা দেওয়ারও দরকার নেই।
+3. **Countries-এ একটা দেশ বাছুন।** ডানের **Smart traffic estimation**-এ রেট এলেই সেটা নিজে থেকে সেভ হয়,
+   সাথে কোন ad unit, device আর CPM/CPC সেটাও। পেজের নিচে ডানে সবুজ বক্সে দেখাবে
+   "✅ এই পেজ থেকে Xটা দেশের রেট সেভ হয়েছে"। তারপর পরের দেশ বাছুন। যে দেশগুলোতে traffic কিনতে চান সেগুলো একে একে বাছুন।
+4. **সবুজ বক্সের "ফলাফল দেখুন" চাপুন** (অথবা toolbar-এ extension icon)। পাবেন:
    - ✅ **এই দেশগুলো target করুন:** সবচেয়ে বেশি CPM। "Code copy" চেপে ad network-এর targeting-এ paste করুন
    - ⛔ **এগুলো বাদ দিন:** সবচেয়ে কম CPM। blacklist-এ paste করুন
    - **সব দেশ, বেশি থেকে কম** সাজানো, সাথে মান (সেরা / ভালো / মাঝারি / কম)
