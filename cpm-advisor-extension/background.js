@@ -18,7 +18,16 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (msg.type === 'rates' && Array.isArray(msg.rows)) {
     queue(async () => {
       const { market = {} } = await chrome.storage.local.get('market');
-      const clean = msg.rows.filter(r => r && /^[A-Z]{2}$/.test(r.code) && Number.isFinite(r.value) && r.value > 0);
+      const str = (v, n) => (v == null || v === '' ? undefined : String(v).slice(0, n));
+      const numOrU = (v) => (Number.isFinite(v) && v > 0 && v < 1000 ? v : undefined);
+      const clean = msg.rows
+        .filter(r => r && /^[A-Z]{2}$/.test(r.code) && numOrU(r.value) !== undefined)
+        .slice(0, 500)
+        .map(r => ({
+          code: r.code, name: str(r.name, 60) || r.code, value: r.value, field: str(r.field, 40),
+          metric: ['CPM', 'CPC', 'CPA'].includes(r.metric) ? r.metric : 'CPM',
+          min: numOrU(r.min), max: numOrU(r.max), format: str(r.format, 30), device: str(r.device, 30),
+        }));
       const { store, added } = self.Advisor.mergeRates(market, clean, String(msg.source || '').slice(0, 200));
       await chrome.storage.local.set({ market: store });
       reply({ added, total: Object.keys(store).length });

@@ -22,54 +22,58 @@
 </nav>
 
 <main id="tab-market" class="panel">
-  <section class="card how">
-    <h2>রেট কিভাবে আসে</h2>
-    <ol>
-      <li>Adsterra-তে একটা ফ্রি <b>Advertiser</b> account খুলে login করুন। এটা publisher account থেকে আলাদা।</li>
-      <li><b>নতুন campaign</b> বানানোর পেজে যান, format বাছুন, আর দেশ বেছে <b>Traffic Estimator / recommended CPM</b> দেখুন। campaign save বা চালু করার দরকার নেই।</li>
-      <li>extension চালু থাকলে পেজে যে দেশভিত্তিক রেট load হয় সেগুলো নিজে থেকে এখানে জমা হয়। পেজের নিচে ডানে সবুজ <b>CPM Advisor</b> বক্সে দেখাবে কতগুলো ধরা হলো।</li>
-      <li>না ধরলে বক্সের <b>পেজ থেকে পড়ুন</b> চাপুন, অথবা রেটের লেখা copy করে নিচের বক্সে paste করুন।</li>
+  <details class="card start" id="startBox" open>
+    <summary>🚀 কিভাবে ব্যবহার করবেন (৩টা ধাপ)</summary>
+    <ol class="steps">
+      <li><b>Adsterra-র Advertiser account-এ login করুন</b>
+        <span>Publisher account না, <b>Advertiser</b> account। না থাকলে ফ্রি খুলে নিন।</span></li>
+      <li><b>নতুন campaign বানানোর পেজে দেশ বাছুন</b>
+        <span>Traffic Estimator যে CPM দেখায় সেটা নিজে থেকে এখানে চলে আসবে। campaign চালু বা টাকা দেওয়ার দরকার নেই।</span></li>
+      <li><b>এখানে ফিরে আসুন</b>
+        <span>কোন দেশে CPM সবচেয়ে বেশি, সাজানো তালিকা পাবেন।</span></li>
     </ol>
-    <p class="hint">এগুলো advertiser-রা যা দিচ্ছে সেই দাম। Publisher হিসেবে Smartlink-এ আপনি এর একটা অংশ পান, তাই আসল আয় কম হবে। তবে কোন দেশ বেশি দেয় সেই ক্রম একই থাকে।</p>
-  </section>
+    <div class="row wrap">
+      <a class="btn primary" href="https://adsterra.com/" target="_blank" rel="noopener">Adsterra খুলুন ↗</a>
+      <span class="hint">রেট না এলে Adsterra পেজের নিচে ডানে সবুজ বক্সের <b>পেজ থেকে পড়ুন</b> চাপুন, অথবা নিচের <b>হাতে রেট যোগ করুন</b> খুলুন।</span>
+    </div>
+  </details>
 
+  <div id="staleWarn" class="status warn" hidden></div>
 
   <section id="mResults" hidden>
-    <div class="tiles">
-      <div class="tile"><span class="muted">দেশ</span><b id="mCount">–</b></div>
-      <div class="tile"><span class="muted">সবচেয়ে বেশি</span><b id="mTop">–</b></div>
-      <div class="tile"><span class="muted">গড় রেট</span><b id="mAvg">–</b></div>
-      <div class="tile"><span class="muted">সর্বশেষ আপডেট</span><b id="mWhen">–</b></div>
-    </div>
+    <section class="card filterbar">
+      <div class="row wrap">
+        <span class="flabel">কোন ad-এর রেট দেখবেন:</span>
+        <select id="fFormat" aria-label="Ad format"></select>
+        <select id="fDevice" aria-label="Device"></select>
+        <select id="fMetric" aria-label="রেটের ধরন"></select>
+        <span class="muted summary" id="mSummary"></span>
+      </div>
+    </section>
 
     <div class="grid2">
       <section class="card picks good">
         <div class="pickhead">
-          <h2>✅ সবচেয়ে বেশি CPM, এগুলো target করুন</h2>
-          <button class="ghost small" data-mcopy="top" type="button">Code copy</button>
+          <h2>✅ এই দেশগুলো target করুন</h2>
+          <button class="ghost small" data-mcopy="top" type="button" title="Ad network-এর targeting-এ paste করার জন্য">Code copy</button>
         </div>
-        <p class="hint">উপরের ২০% দেশ, বেশি থেকে কম ক্রমে।</p>
+        <p class="hint">এখন সবচেয়ে বেশি CPM দিচ্ছে।</p>
         <div class="chips" id="mTopChips"></div>
       </section>
       <section class="card picks bad">
         <div class="pickhead">
-          <h2>⛔ সবচেয়ে কম CPM</h2>
-          <button class="ghost small" data-mcopy="low" type="button">Code copy</button>
+          <h2>⛔ এগুলো বাদ দিন</h2>
+          <button class="ghost small" data-mcopy="low" type="button" title="Blacklist-এ paste করার জন্য">Code copy</button>
         </div>
-        <p class="hint">নিচের ২০% দেশ। এখানে traffic কিনে Smartlink-এ পাঠালে লাভ কঠিন।</p>
+        <p class="hint">CPM সবচেয়ে কম। এখানে traffic কিনে লাভ করা কঠিন।</p>
         <div class="chips" id="mLowChips"></div>
       </section>
     </div>
 
     <section class="card">
       <div class="tablehead">
-        <h2>সব দেশ</h2>
-        <div class="row wrap filters">
-          <select id="fFormat" aria-label="Format"></select>
-          <select id="fDevice" aria-label="Device"></select>
-          <select id="fMetric" aria-label="Metric"></select>
-          <input id="mSearch" type="search" placeholder="দেশ খুঁজুন">
-        </div>
+        <h2>সব দেশ, বেশি থেকে কম</h2>
+        <input id="mSearch" type="search" placeholder="দেশ খুঁজুন">
       </div>
       <div class="tablewrap">
         <table id="mTable">
@@ -78,11 +82,9 @@
               <th class="num">#</th>
               <th>দেশ</th>
               <th class="num" id="mRateHead">CPM</th>
-              <th class="num">Min – Max</th>
-              <th>Tier</th>
-              <th>Format · Device</th>
-              <th>আপডেট</th>
-              <th></th>
+              <th>মান</th>
+              <th>কখন</th>
+              <th><span class="sr">মুছুন</span></th>
             </tr>
           </thead>
           <tbody></tbody>
@@ -91,35 +93,38 @@
       <div class="row wrap actions">
         <button id="mExport" class="ghost" type="button">CSV export</button>
         <button id="mClear" class="ghost danger" type="button">সব রেট মুছুন</button>
-        <span class="hint">৭ দিনের বেশি পুরনো রেট ঝাপসা দেখায়। Campaign চালানোর আগে আবার Estimator খুলে রেট নতুন করে নিন।</span>
       </div>
+      <p class="hint">💡 এগুলো advertiser-রা যে দাম দিচ্ছে সেটা। Smartlink-এ আপনি এর একটা অংশ পান, তাই আসল আয় কম হবে। তবে কোন দেশ বেশি দেয় সেই ক্রম একই থাকে। যে দেশে CPM বেশি সেখানে traffic কিনতেও খরচ বেশি, তাই কেনার দামও দেখে নিন।</p>
     </section>
   </section>
 
-  <section class="card">
-    <h2>লেখা paste করে যোগ করুন</h2>
+  <section class="card" id="mEmpty">
+    <h2>এখনো কোনো রেট আসেনি</h2>
+    <p class="muted">উপরের ৩টা ধাপ মেনে Adsterra খুলুন। ততক্ষণ সাধারণ ধারণার জন্য নিচের তালিকা দেখতে পারেন। এটা live রেট না।</p>
+    <div class="tiers">
+      <div><b>বেশি CPM</b><span>US, CA, GB, AU, NZ, DE, CH, NO, SE, DK, NL, IE, AT, BE, FI</span></div>
+      <div><b>মাঝারি</b><span>FR, IT, ES, JP, KR, SG, HK, AE, SA, IL, PL, CZ, PT, QA, KW</span></div>
+      <div><b>কম CPM</b><span>বাকি প্রায় সব দেশ। traffic সস্তা, তবে CPM অনেক কম</span></div>
+    </div>
+  </section>
+
+  <details class="card" id="pasteCard">
+    <summary>✍️ হাতে রেট যোগ করুন (auto না হলে)</summary>
+    <p class="hint">Adsterra পেজ থেকে রেটের লেখা copy করে এখানে paste করুন। প্রতি লাইনে একটা দেশ আর তার দাম থাকলেই হবে।</p>
     <textarea id="pasteBox" rows="5" placeholder="যেমন:&#10;United States   $1.250&#10;Germany   $0.640&#10;IN 0.045"></textarea>
     <div class="row wrap pasterow">
-      <input id="pasteFormat" type="text" placeholder="Format (ঐচ্ছিক), যেমন Popunder">
-      <input id="pasteDevice" type="text" placeholder="Device (ঐচ্ছিক), যেমন Mobile">
+      <input id="pasteFormat" type="text" list="formatList" placeholder="কোন ad (ঐচ্ছিক), যেমন Popunder">
+      <input id="pasteDevice" type="text" list="deviceList" placeholder="Device (ঐচ্ছিক), যেমন Mobile">
       <button id="pasteAdd" class="primary" type="button">যোগ করুন</button>
     </div>
+    <datalist id="formatList"><option>Popunder</option><option>Social Bar</option><option>Direct Link</option><option>Native Banner</option><option>Banner</option><option>In-Page Push</option></datalist>
+    <datalist id="deviceList"><option>Mobile</option><option>Desktop</option></datalist>
     <div id="pasteStatus" class="status" hidden></div>
-  </section>
+  </details>
 
-  <section class="card" id="mEmpty">
-    <h2>এখনো কোনো রেট জমা হয়নি</h2>
-    <p class="muted">উপরের ধাপগুলো মেনে Adsterra advertiser panel খুলুন। ততক্ষণ সাধারণ ধারণা হিসেবে নিচের তালিকা দেখতে পারেন, তবে live রেটের সাথে না-ও মিলতে পারে।</p>
-    <div class="tiers">
-      <div><b>Tier 1</b><span>US, CA, GB, AU, NZ, DE, CH, NO, SE, DK, NL, IE, AT, BE, FI</span></div>
-      <div><b>Tier 2</b><span>FR, IT, ES, JP, KR, SG, HK, AE, SA, IL, PL, CZ, PT, QA, KW</span></div>
-      <div><b>Tier 3</b><span>বাকি প্রায় সব দেশ। traffic সস্তা, তবে CPM অনেক কম</span></div>
-    </div>
-  </section>
-
-  <details class="card debug" id="debugBox">
-    <summary>সমস্যা হলে: ধরা পড়েনি এমন data</summary>
-    <p class="hint">Advertiser panel খুলেও রেট না এলে, এখানের লেখা copy করে developer-কে পাঠান যাতে extension ঠিক করা যায়। এতে আপনার campaign-এর তথ্য থাকতে পারে, তাই শুধু বিশ্বস্ত কাউকে পাঠাবেন।</p>
+  <details class="card debug" id="debugBox" hidden>
+    <summary>🛠 সমস্যা হলে: ধরা পড়েনি এমন data</summary>
+    <p class="hint">Advertiser panel খুলেও রেট না এলে এখানের লেখা copy করে developer-কে পাঠান, তাহলে extension ঠিক করা যাবে। এতে আপনার campaign-এর তথ্য থাকতে পারে, তাই শুধু বিশ্বস্ত কাউকে পাঠাবেন।</p>
     <button id="debugCopy" class="ghost small" type="button">Copy</button>
     <pre id="debugText"></pre>
   </details>

@@ -13,7 +13,7 @@
     const t = text.trimStart();
     if (t[0] !== '{' && t[0] !== '[') return;
     if (!HINT.test(text)) return;
-    window.postMessage({ __cpmAdvisor: true, url: String(url), text }, location.origin);
+    window.postMessage({ __cpmAdvisor: true, url: String(url), text }, '/');
   }
 
   const origFetch = window.fetch;
@@ -23,7 +23,9 @@
       p.then(res => {
         try {
           const ct = res.headers.get('content-type') || '';
-          if (/json|text\/plain/i.test(ct) || !ct) res.clone().text().then(t => forward(res.url, t)).catch(() => {});
+          // JSON only: cloning a streaming response (event-stream, video) would buffer it forever
+          const len = +(res.headers.get('content-length') || 0);
+          if (/json/i.test(ct) && len <= MAX) res.clone().text().then(t => forward(res.url, t)).catch(() => {});
         } catch (_) {}
       }).catch(() => {});
       return p;

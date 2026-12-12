@@ -37,7 +37,12 @@ async function fetchStats(key, start, end) {
   url.searchParams.set('start_date', ymd(start));
   url.searchParams.set('finish_date', ymd(end));
   url.searchParams.set('group_by', 'country');
-  const res = await fetch(url, { headers: { 'X-API-Key': key, Accept: 'application/json' } });
+  let res;
+  try {
+    res = await fetch(url, { headers: { 'X-API-Key': key, Accept: 'application/json' } });
+  } catch (_) {
+    throw new Error('Adsterra-তে connect করা যায়নি। Internet চালু আছে কিনা দেখে আবার চেষ্টা করুন।');
+  }
   const text = await res.text();
   let json = null;
   try { json = JSON.parse(text); } catch (_) {}
@@ -276,7 +281,14 @@ async function init() {
     if (v === '') delete state.costs[e.target.dataset.code];
     else state.costs[e.target.dataset.code] = num(v);
     saveSettingsSoon();
-    render();
+    // Re-draw after focus has moved (Tab / click), then put the cursor back where the user went,
+    // so typing costs for several countries in a row isn't interrupted.
+    setTimeout(() => {
+      const a = document.activeElement;
+      const next = a && a.classList && a.classList.contains('cost') ? a.dataset.code : null;
+      render();
+      if (next) document.querySelector(`input.cost[data-code="${next}"]`)?.focus();
+    }, 0);
   });
 }
 

@@ -64,12 +64,12 @@ let m = A.extractRates({ data: {
   social_bar: { US: 1.1, GB: 0.7, DE: { cpm: 0.6 } },
 }, list: [{ geo: 'United Kingdom', device: 'Mobile', estimate: { recommended_bid: 0.8 } }] });
 const mk = Object.fromEntries(m.map(r => [A.rateKey(r), r]));
-assert.strictEqual(mk['US|popunder||CPM'].value, 1.25);
-assert.strictEqual(mk['US|popunder||CPM'].min, 0.9);
-assert.strictEqual(mk['US|popunder||CPM'].max, 2);
-assert.strictEqual(mk['IN|popunder||CPM'].value, 0.05);
-assert.strictEqual(mk['US|social_bar||CPM'].value, 1.1);
-assert.strictEqual(mk['DE|social_bar||CPM'].value, 0.6);
+assert.strictEqual(mk['US|Popunder||CPM'].value, 1.25);
+assert.strictEqual(mk['US|Popunder||CPM'].min, 0.9);
+assert.strictEqual(mk['US|Popunder||CPM'].max, 2);
+assert.strictEqual(mk['IN|Popunder||CPM'].value, 0.05);
+assert.strictEqual(mk['US|Social Bar||CPM'].value, 1.1);
+assert.strictEqual(mk['DE|Social Bar||CPM'].value, 0.6);
 assert.strictEqual(mk['GB||Mobile|CPM'].value, 0.8);
 assert.strictEqual(m.length, 6);
 // no false positives from account data / ids / lower-case words
@@ -81,11 +81,22 @@ let pz = A.parsePasted('Country\tRecommended CPM\nUnited States\t$1.25\nGermany 
 assert.deepStrictEqual(pz.map(r => [r.code, r.value]), [['US', 1.25], ['DE', 0.65], ['IN', 0.04], ['CA', 0.98]]);
 
 let st = A.mergeRates({}, m, 'test', 1000).store;
-st = A.mergeRates(st, [{ code: 'US', name: 'United States', value: 1.5, metric: 'CPM', format: 'popunder' }], 'paste', 2000).store;
-assert.strictEqual(st['US|popunder||CPM'].value, 1.5);
-const rk = A.rankMarket(st, { format: 'popunder', metric: 'CPM' });
+st = A.mergeRates(st, [{ code: 'US', name: 'United States', value: 1.5, metric: 'CPM', format: 'Popunder' }], 'paste', 2000).store;
+assert.strictEqual(st['US|Popunder||CPM'].value, 1.5);
+const rk = A.rankMarket(st, { format: 'Popunder', metric: 'CPM' });
 assert.deepStrictEqual(rk.list.map(r => r.code), ['US', 'IN']);
 assert.strictEqual(rk.list[0].tier, 1);
-assert.deepStrictEqual(A.contextsOf(st).formats, ['popunder', 'social_bar']);
+assert.deepStrictEqual(A.contextsOf(st).formats, ['Popunder', 'Social Bar']);
+
+// regressions found in review
+assert.deepStrictEqual(A.parsePasted('Germany 1,234 0.65').map(r => r.value), [0.65]);      // count is not a price
+assert.deepStrictEqual(A.parsePasted('France 0,65').map(r => r.value), [0.65]);
+assert.deepStrictEqual(A.parsePasted('Canada\nfoo\nbar\nbaz\nprice 0.99'), []);           // country too far from price
+assert.deepStrictEqual(A.parsePasted('New Jersey office 3.50'), []);
+assert.deepStrictEqual(A.parsePasted('Japan 12.5% 0.80').map(r => r.value), [0.8]);
+assert.strictEqual(A.extractRates([{ country: 'US', min_cpm: 0.5, max_cpm: 2 }])[0].value, 1.25); // range only
+assert.strictEqual(A.extractRates([{ type: 'country', country: 'US', cpm: 1.2 }])[0].format, undefined);
+assert.strictEqual(A.extractRates([{ type: 'Social Bar', country: 'US', cpm: 1.2 }])[0].format, 'Social Bar');
+assert.deepStrictEqual(A.extractRates({ pop_under: { US: 1, GB: 2 } }).map(r => r.format), ['Popunder', 'Popunder']);
 
 console.log('all advisor tests passed');
