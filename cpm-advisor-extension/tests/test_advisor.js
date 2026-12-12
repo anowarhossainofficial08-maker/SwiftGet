@@ -55,4 +55,37 @@ assert.strictEqual(rows.find(x => x.code === 'US').impressions, 1000);
 assert.strictEqual(rows.find(x => x.code === 'DE').revenue, 2);
 assert.throws(() => A.parseCsv('a,b\n1,2'), /Country/);
 
+// ---------- market rates ----------
+let m = A.extractRates({ data: {
+  popunder: [
+    { country: 'US', recommended_cpm: '1.250', min_cpm: 0.9, max_cpm: 2, impressions: 12345 },
+    { country: { code: 'in', name: 'India' }, bid: { amount: 0.05, currency: 'USD' } },
+  ],
+  social_bar: { US: 1.1, GB: 0.7, DE: { cpm: 0.6 } },
+}, list: [{ geo: 'United Kingdom', device: 'Mobile', estimate: { recommended_bid: 0.8 } }] });
+const mk = Object.fromEntries(m.map(r => [A.rateKey(r), r]));
+assert.strictEqual(mk['US|popunder||CPM'].value, 1.25);
+assert.strictEqual(mk['US|popunder||CPM'].min, 0.9);
+assert.strictEqual(mk['US|popunder||CPM'].max, 2);
+assert.strictEqual(mk['IN|popunder||CPM'].value, 0.05);
+assert.strictEqual(mk['US|social_bar||CPM'].value, 1.1);
+assert.strictEqual(mk['DE|social_bar||CPM'].value, 0.6);
+assert.strictEqual(mk['GB||Mobile|CPM'].value, 0.8);
+assert.strictEqual(m.length, 6);
+// no false positives from account data / ids / lower-case words
+assert.deepStrictEqual(A.extractRates({ user: { id: 5, name: 'Bob', country: 'US', balance: 12.5 } }), []);
+assert.deepStrictEqual(A.extractRates([{ id: 'in', price: 3 }, { name: 'no', rate: 2 }]), []);
+assert.strictEqual(A.extractRates([{ country: 'US', cpc: 0.02 }])[0].metric, 'CPC');
+
+let pz = A.parsePasted('Country\tRecommended CPM\nUnited States\t$1.25\nGermany 0.65\nIN 0.040 USD\nCanada\nRecommended: $0.98\nin 2025 total 12.5%');
+assert.deepStrictEqual(pz.map(r => [r.code, r.value]), [['US', 1.25], ['DE', 0.65], ['IN', 0.04], ['CA', 0.98]]);
+
+let st = A.mergeRates({}, m, 'test', 1000).store;
+st = A.mergeRates(st, [{ code: 'US', name: 'United States', value: 1.5, metric: 'CPM', format: 'popunder' }], 'paste', 2000).store;
+assert.strictEqual(st['US|popunder||CPM'].value, 1.5);
+const rk = A.rankMarket(st, { format: 'popunder', metric: 'CPM' });
+assert.deepStrictEqual(rk.list.map(r => r.code), ['US', 'IN']);
+assert.strictEqual(rk.list[0].tier, 1);
+assert.deepStrictEqual(A.contextsOf(st).formats, ['popunder', 'social_bar']);
+
 console.log('all advisor tests passed');

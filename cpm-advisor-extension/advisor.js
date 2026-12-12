@@ -40,12 +40,15 @@
   }
 
   // ---------- numbers ----------
-  function num(v) {
+  // eu: the source writes "1.000" for a thousand (semicolon CSVs). Otherwise "1.250" is 1.25,
+  // which is how ad panels print CPMs.
+  function num(v, eu = false) {
     if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
     if (v == null) return 0;
-    let s = String(v).trim().replace(/[$€\s%]/g, '');
-    // "1.234,56" (EU) -> "1234.56"; "1,234.56" -> "1234.56"; "1234,56" -> "1234.56"
-    if (/^-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) s = s.replace(/\./g, '').replace(',', '.');
+    let s = String(v).trim().replace(/[$€\s%]/g, '').replace(/usd$/i, '');
+    // "1.234,56" / "1.234.567" (EU) -> "1234.56"; "1,234.56" -> "1234.56"; "1234,56" -> "1234.56"
+    const euThousands = eu ? /^-?\d{1,3}(\.\d{3})+(,\d+)?$/ : /^-?\d{1,3}((\.\d{3}){2,}(,\d+)?|(\.\d{3})+,\d+)$/;
+    if (euThousands.test(s)) s = s.replace(/\./g, '').replace(',', '.');
     else if (/^-?\d+,\d{1,2}$/.test(s)) s = s.replace(',', '.');
     else s = s.replace(/,/g, '');
     const n = parseFloat(s);
@@ -63,14 +66,14 @@
   const CLICK_KEYS = ['clicks', 'click', 'Clicks'];
 
   // Merge rows of the same country (the API or a CSV can return one row per day/placement).
-  function aggregate(items) {
+  function aggregate(items, eu = false) {
     const map = new Map();
     for (const it of items) {
       const c = toCountry(pick(it, COUNTRY_KEYS));
       const row = map.get(c.code) || { code: c.code, name: c.name, impressions: 0, revenue: 0, clicks: 0 };
-      row.impressions += num(pick(it, IMPR_KEYS));
-      row.revenue += num(pick(it, REV_KEYS));
-      row.clicks += num(pick(it, CLICK_KEYS));
+      row.impressions += num(pick(it, IMPR_KEYS), eu);
+      row.revenue += num(pick(it, REV_KEYS), eu);
+      row.clicks += num(pick(it, CLICK_KEYS), eu);
       map.set(c.code, row);
     }
     return [...map.values()].filter(r => r.impressions > 0 || r.revenue > 0);
@@ -131,7 +134,7 @@
     const items = rows.slice(1)
       .filter(r => !/^(total|sum|all)$/i.test((r[ci] || '').trim()))
       .map(r => ({ country: r[ci], impressions: r[ii], revenue: r[ri], clicks: ki >= 0 ? r[ki] : 0 }));
-    return aggregate(items);
+    return aggregate(items, delim === ';');
   }
 
   // ---------- analysis ----------
@@ -208,7 +211,249 @@
   function money(x) { return '$' + (Math.abs(x) >= 10 ? x.toFixed(2) : x.toFixed(3)); }
   function fmtInt(x) { return Math.round(x).toLocaleString('en-US'); }
 
-  const api = { toCountry, num, normalizeApi, parseCsv, analyze, money, pct, fmtInt };
+  // =====================================================================================
+  // Market (global) rates: what advertisers bid per country, read from the Adsterra
+  // advertiser panel (Traffic Estimator) or from text the user pastes.
+  // =====================================================================================
+
+  // Strict lookup: only real countries, so random words/ids never become a "country".
+  function countryCode(raw, { allowLower = true } = {}) {
+    if (raw == null || typeof raw === 'object') return null;
+    const s = String(raw).trim();
+    if (/^[A-Za-z]{2}$/.test(s)) {
+      if (!allowLower && s !== s.toUpperCase()) return null;
+      let code = s.toUpperCase();
+      if (code === 'UK') code = 'GB';
+      if (NOT_COUNTRIES.has(code)) return null;
+      let name;
+      try { name = regionNames.of(code); } catch (_) { return null; }
+      return name && name !== code ? code : null;
+    }
+    return nameToCode.get(s.toLowerCase().replace(/\s+/g, ' ')) || null;
+  }
+  function countryName(code) {
+    try { return regionNames.of(code) || code; } catch (_) { return code; }
+  }
+
+  const COUNTRY_KEY_RE = /^(country|countries|country_?code|country_?iso|country_?name|geo|geo_?code|iso|iso2|iso_?code|code|name|title|label|value|id)$/i;
+  // Most specific first: the "recommended" bid is what the Traffic Estimator suggests.
+  const PRICE_KEYS = [
+    /recommend/i, /suggest/i, /optimal/i, /avg|average|mean|median/i, /^e?cpm$/i, /cpm/i, /^bid$/i, /bid/i,
+    /^rate$/i, /rate/i, /^price$/i, /price/i, /cpc/i, /cpa/i, /payout/i, /cost/i,
+  ];
+  const SKIP_PRICE_RE = /(^|_)id$|count|impress|click|volume|traffic|reach|total|budget|limit|percent|share|ctr|^min|^max|_min$|_max$|min_|max_/i;
+  const FORMAT_WORD_RE = /^(pop_?under|popunder|social_?bar|banner|native(_banner)?|direct_?link|smart_?link|push|in_?page_?push|interstitial|video|pop)s?$/i;
+  const DEVICE_WORD_RE = /^(mobile|desktop|tablet|android|ios|windows|mac_?os|linux)$/i;
+  const CONTEXT_KEYS = { format: /format|ad_?type|product|placement_?type|type$/i, device: /device|platform|os$|^os|browser/i };
+
+  function priceOf(obj) {
+    const entries = Object.entries(obj).filter(([k, v]) => !SKIP_PRICE_RE.test(k) && isPrice(v));
+    for (const re of PRICE_KEYS) {
+      const hit = entries.find(([k]) => re.test(k));
+      if (hit) return { field: hit[0], value: priceNum(hit[1]) };
+    }
+    return null;
+  }
+  function priceNum(v) { return v && typeof v === 'object' ? num(v.amount ?? v.value) : num(v); }
+  function isPrice(v) {
+    if (typeof v === 'number') return v > 0 && v < 1000;
+    if (typeof v === 'string' && /^\s*\$?\s*\d+([.,]\d+)?\s*$/.test(v)) { const n = num(v); return n > 0 && n < 1000; }
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+      // {amount: 1.2, currency: "USD"} style
+      const a = v.amount ?? v.value;
+      return a !== undefined && isPrice(a);
+    }
+    return false;
+  }
+  function rangeOf(obj, which) {
+    const re = which === 'min' ? /(^|_)min|min(_|$)|minimum|lowest|from/i : /(^|_)max|max(_|$)|maximum|highest|to$/i;
+    for (const [k, v] of Object.entries(obj)) if (re.test(k) && !/count|impress|click|budget/i.test(k) && isPrice(v)) return priceNum(v);
+    return undefined;
+  }
+  function metricOf(field, ctx) {
+    const s = `${field} ${ctx || ''}`.toLowerCase();
+    if (/cpc/.test(s)) return 'CPC';
+    if (/cpa/.test(s)) return 'CPA';
+    return 'CPM';
+  }
+  function ctxValue(obj, which) {
+    for (const [k, v] of Object.entries(obj)) {
+      if (CONTEXT_KEYS[which].test(k) && (typeof v === 'string' || typeof v === 'number') && String(v).length < 40) return String(v);
+    }
+    return undefined;
+  }
+
+  // Walk any JSON and pull out {code, value, ...} rows. Handles:
+  //   [{country:"US", recommended_cpm: 1.2}, ...]
+  //   [{geo:{code:"US", name:"United States"}, bid:{amount:1.2}}]
+  //   {US: 1.2, GB: 0.8}   and   {US: {cpm: 1.2}, ...}
+  function extractRates(json, meta = {}) {
+    const out = [];
+    const seen = new WeakSet();
+    function countryIn(obj) {
+      // Lower-case 2-letter values ("in", "no") count only under an explicit country/geo key.
+      const look = (k, v) => countryCode(v, { allowLower: /country|geo|iso/i.test(k) });
+      for (const [k, v] of Object.entries(obj)) {
+        if (!COUNTRY_KEY_RE.test(k)) continue;
+        if (v && typeof v === 'object' && !Array.isArray(v)) {
+          if (!/country|geo/i.test(k)) continue;
+          for (const [k2, v2] of Object.entries(v)) if (COUNTRY_KEY_RE.test(k2)) { const c = look(k + k2, v2); if (c) return c; }
+        } else {
+          const c = look(k, v);
+          if (c) return c;
+        }
+      }
+      return null;
+    }
+    function push(code, price, obj, ctx) {
+      out.push({
+        code, name: countryName(code), value: price.value, field: price.field,
+        metric: metricOf(price.field, ctx.metric),
+        min: obj ? rangeOf(obj, 'min') : undefined, max: obj ? rangeOf(obj, 'max') : undefined,
+        format: (obj && ctxValue(obj, 'format')) || ctx.format || meta.format,
+        device: (obj && ctxValue(obj, 'device')) || ctx.device || meta.device,
+      });
+    }
+    function walk(node, ctx, depth) {
+      if (!node || typeof node !== 'object' || depth > 12 || seen.has(node)) return;
+      seen.add(node);
+      if (Array.isArray(node)) { for (const x of node) walk(x, ctx, depth + 1); return; }
+
+      const here = { ...ctx };
+      const f = ctxValue(node, 'format'); if (f) here.format = f;
+      const d = ctxValue(node, 'device'); if (d) here.device = d;
+
+      const code = countryIn(node);
+      if (code) {
+        const p = priceOf(node);
+        if (p) { push(code, p, node, here); }
+        else {
+          // price may sit one level down: {country:"US", estimate:{recommended_cpm:1.2}}
+          for (const v of Object.values(node)) {
+            if (v && typeof v === 'object' && !Array.isArray(v)) { const p2 = priceOf(v); if (p2) { push(code, p2, v, here); break; } }
+          }
+        }
+      }
+      // Map keyed by country code: {US: 1.2} or {US: {cpm: 1.2}}
+      const keys = Object.keys(node);
+      const codeKeys = keys.filter(k => countryCode(k, { allowLower: false }));
+      if (codeKeys.length >= 2 && codeKeys.length >= keys.length * 0.6) {
+        for (const k of codeKeys) {
+          const v = node[k];
+          if (isPrice(v)) push(countryCode(k), { field: 'value', value: priceNum(v) }, null, here);
+          else if (v && typeof v === 'object' && !Array.isArray(v)) { const p = priceOf(v); if (p) push(countryCode(k), p, v, here); }
+        }
+      }
+      // Groups keyed by format or device: {popunder: [...], social_bar: [...]} / {mobile: {...}}
+      for (const [k, v] of Object.entries(node)) {
+        if (!v || typeof v !== 'object') continue;
+        let sub = here;
+        if (FORMAT_WORD_RE.test(k)) sub = { ...here, format: k };
+        else if (DEVICE_WORD_RE.test(k)) sub = { ...here, device: k };
+        walk(v, sub, depth + 1);
+      }
+    }
+    walk(json, {}, 0);
+    // de-duplicate (same country/format/device/metric): keep the last one seen
+    const map = new Map();
+    for (const r of out) map.set(rateKey(r), r);
+    return [...map.values()];
+  }
+
+  // Text copied from a page or a spreadsheet: one country + one price per line,
+  // or the country on one line and its price on a following line.
+  function parsePasted(text) {
+    const out = new Map();
+    const lines = String(text).split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    const allNames = [...nameToCode.keys()].sort((a, b) => b.length - a.length);
+    function findCountry(line) {
+      const lower = line.toLowerCase();
+      for (const n of allNames) {
+        if (n.length < 4) continue;
+        const i = lower.indexOf(n);
+        if (i >= 0 && !/[a-z]/.test(lower[i - 1] || '') && !/[a-z]/.test(lower[i + n.length] || '')) return nameToCode.get(n);
+      }
+      for (const t of line.split(/[^A-Za-z]+/)) { const c = /^[A-Z]{2}$/.test(t) && countryCode(t, { allowLower: false }); if (c) return c; }
+      return null;
+    }
+    function findPrice(line) {
+      const dollar = line.match(/\$\s*(\d+(?:[.,]\d+)?)|(\d+(?:[.,]\d+)?)\s*(?:\$|usd)/i);
+      if (dollar) return num(dollar[1] || dollar[2]);
+      const dec = line.match(/(?:^|[^\d.,])(\d{1,3}[.,]\d{1,5})(?![\d.,%])/);
+      return dec ? num(dec[1]) : null;
+    }
+    let pending = null;
+    for (const line of lines) {
+      const c = findCountry(line);
+      const p = findPrice(line);
+      if (c && p) { out.set(c, p); pending = null; }
+      else if (c) pending = c;
+      else if (p && pending) { out.set(pending, p); pending = null; }
+    }
+    const metric = /\bcpc\b/i.test(text) && !/\bcpm\b/i.test(text) ? 'CPC' : 'CPM';
+    return [...out].map(([code, value]) => ({ code, name: countryName(code), value, field: 'pasted', metric }));
+  }
+
+  function rateKey(r) { return [r.code, r.format || '', r.device || '', r.metric || 'CPM'].join('|'); }
+
+  // Merge new rows into the saved store {key: row}. Newer rows replace older ones.
+  function mergeRates(store, rows, source, at = Date.now()) {
+    const next = { ...(store || {}) };
+    let added = 0;
+    for (const r of rows) {
+      const k = rateKey(r);
+      if (!next[k]) added++;
+      next[k] = { ...r, source, at };
+    }
+    return { store: next, added };
+  }
+
+  // Rank countries from the saved store, optionally filtered by format/device/metric.
+  function rankMarket(store, filter = {}) {
+    const rows = Object.values(store || {}).filter(r =>
+      (!filter.format || (r.format || '') === filter.format) &&
+      (!filter.device || (r.device || '') === filter.device) &&
+      (!filter.metric || (r.metric || 'CPM') === filter.metric));
+    // One line per country: average over matching contexts, keep the newest timestamp.
+    const by = new Map();
+    for (const r of rows) {
+      const x = by.get(r.code) || { code: r.code, name: r.name, values: [], mins: [], maxs: [], at: 0, contexts: new Set(), sources: new Set() };
+      x.values.push(r.value);
+      if (r.min !== undefined) x.mins.push(r.min);
+      if (r.max !== undefined) x.maxs.push(r.max);
+      x.at = Math.max(x.at, r.at || 0);
+      x.contexts.add([r.format, r.device].filter(Boolean).join(' · ') || '–');
+      x.sources.add(r.source || '');
+      by.set(r.code, x);
+    }
+    const list = [...by.values()].map(x => ({
+      code: x.code, name: x.name,
+      value: x.values.reduce((s, v) => s + v, 0) / x.values.length,
+      min: x.mins.length ? Math.min(...x.mins) : undefined,
+      max: x.maxs.length ? Math.max(...x.maxs) : undefined,
+      at: x.at, contexts: [...x.contexts], sources: [...x.sources].filter(Boolean),
+    })).sort((a, b) => b.value - a.value);
+
+    const n = list.length;
+    list.forEach((r, i) => {
+      const p = n > 1 ? i / (n - 1) : 0;
+      r.tier = n < 4 ? (i === 0 ? 1 : 2) : p < 0.2 ? 1 : p < 0.5 ? 2 : p < 0.8 ? 3 : 4;
+      r.rank = i + 1;
+    });
+    const avg = n ? list.reduce((s, r) => s + r.value, 0) / n : 0;
+    return { list, avg };
+  }
+
+  function contextsOf(store) {
+    const f = new Set(), d = new Set(), m = new Set();
+    for (const r of Object.values(store || {})) { if (r.format) f.add(r.format); if (r.device) d.add(r.device); m.add(r.metric || 'CPM'); }
+    return { formats: [...f].sort(), devices: [...d].sort(), metrics: [...m].sort() };
+  }
+
+  const api = {
+    toCountry, num, normalizeApi, parseCsv, analyze, money, pct, fmtInt,
+    countryCode, countryName, extractRates, parsePasted, mergeRates, rankMarket, contextsOf, rateKey,
+  };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Advisor = api;
 })(typeof self !== 'undefined' ? self : this);

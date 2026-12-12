@@ -117,3 +117,40 @@ td .note { font-size: 12px; margin-top: 2px; min-width: 160px; }
   background: var(--fg); color: var(--bg); padding: 10px 16px; border-radius: 8px; font-size: 13px;
   overflow-wrap: anywhere;
 }
+
+/* ---------- tabs ---------- */
+.tabs { max-width: 1200px; margin: 8px auto 0; padding: 0 16px; display: flex; gap: 6px; flex-wrap: wrap; }
+.tabs button { border-radius: 999px; background: transparent; }
+.tabs button[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.panel[hidden], #mResults[hidden], #mEmpty[hidden] { display: none; }
+#mResults { display: grid; gap: 16px; }
+
+/* ---------- global CPM tab ---------- */
+.how ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
+textarea {
+  font: 13px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; color: var(--fg); background: var(--bg);
+  border: 1px solid var(--line); border-radius: 8px; padding: 10px; width: 100%; resize: vertical;
+}
+textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.pasterow { margin-top: 10px; }
+.pasterow input { flex: 1 1 180px; }
+.filters { flex: 0 1 640px; justify-content: flex-end; }
+.filters select { flex: 0 1 150px; width: auto; }
+.filters input { flex: 1 1 160px; }
+.actions { margin-top: 12px; }
+button.danger { color: var(--down); }
+button.danger:hover { border-color: var(--down); }
+.tier { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.tier.t1 { background: var(--good-bg); color: var(--good-fg); }
+.tier.t2 { background: var(--accent-soft); color: var(--good-fg); }
+.tier.t3 { background: var(--neutral-bg); color: var(--neutral-fg); }
+.tier.t4 { background: var(--bad-bg); color: var(--bad-fg); }
+tbody tr.stale td { opacity: .55; }
+td .ctx { font-size: 12.5px; color: var(--muted); }
+td .src { font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; max-width: 240px; }
+button.del { border: 0; background: none; color: var(--muted); padding: 2px 6px; font-size: 15px; }
+button.del:hover { color: var(--down); }
+.bar { display: inline-block; height: 6px; border-radius: 3px; background: var(--accent); vertical-align: middle; margin-left: 8px; opacity: .8; }
+details.debug summary { cursor: pointer; font-weight: 600; }
+details.debug pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; font-size: 12px; }
+.intro p { margin: 0; }

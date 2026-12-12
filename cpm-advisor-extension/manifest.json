@@ -1,11 +1,26 @@
 {
   "manifest_version": 3,
   "name": "CPM Country Advisor for Adsterra",
-  "version": "1.0.0",
-  "description": "Shows which countries pay the highest CPM on your Adsterra Smartlink, the most you can bid per country, and which ones to pause.",
+  "version": "2.0.0",
+  "description": "Find which countries pay the highest CPM before you run a campaign: collects live per-country bids from the Adsterra advertiser panel and ranks them.",
   "permissions": ["storage"],
   "host_permissions": ["https://api3.adsterra.com/*"],
   "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["https://*.adsterra.com/*", "https://adsterra.com/*"],
+      "js": ["hook.js"],
+      "world": "MAIN",
+      "all_frames": true,
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://*.adsterra.com/*", "https://adsterra.com/*"],
+      "js": ["advisor.js", "capture.js"],
+      "all_frames": true,
+      "run_at": "document_start"
+    }
+  ],
   "action": {
     "default_title": "CPM Country Advisor",
     "default_icon": {
